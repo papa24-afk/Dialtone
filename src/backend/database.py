@@ -11,7 +11,49 @@ import uuid
 import re
 import threading
 
-DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "switchboard.db")
+import shutil
+import sys
+
+def _resolve_data_dir():
+    """
+    Returns a persistent, user-writable directory for the database.
+    Priority: DIALTONE_DATA_DIR env var (set by the Electron shell) -> %APPDATA%\\Dialtone
+    -> the script's own folder (legacy behaviour when running from source).
+    A frozen (PyInstaller) build must never store data next to __file__, because that
+    points into a temporary extraction folder that is deleted when the process exits.
+    """
+    candidates = []
+    env_dir = os.environ.get("DIALTONE_DATA_DIR")
+    if env_dir:
+        candidates.append(env_dir)
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.append(os.path.join(appdata, "Dialtone"))
+    for d in candidates:
+        try:
+            os.makedirs(d, exist_ok=True)
+            return d
+        except OSError:
+            continue
+    return os.path.dirname(os.path.abspath(__file__))
+
+def _resolve_db_file():
+    data_dir = _resolve_data_dir()
+    db_path = os.path.join(data_dir, "switchboard.db")
+    # One-time migration of a database created by older versions next to the script.
+    if not getattr(sys, "frozen", False):
+        legacy = os.path.join(os.path.dirname(os.path.abspath(__file__)), "switchboard.db")
+        if legacy != db_path and os.path.exists(legacy) and not os.path.exists(db_path):
+            try:
+                # Copy the WAL/SHM side files too, so uncheckpointed rows are not lost.
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(legacy + suffix):
+                        shutil.copy2(legacy + suffix, db_path + suffix)
+            except OSError:
+                pass
+    return db_path
+
+DB_FILE = _resolve_db_file()
 
 def normalize_number(num):
     """Normalizes phone numbers to match by the last 9 digits (handles country codes e.g. +233 vs 0)."""

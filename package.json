@@ -1,11 +1,15 @@
 {
   "name": "dialtone",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "private": true,
   "description": "Dialtone — Desktop cellular communication suite for USB modems (Calls, SMS, USSD, Audio).",
-  "main": "src/main.cjs",
   "scripts": {
-    "start": "electron .",
-    "backend": "python src/backend/modem_bridge.py"
+    "backend": "python src/backend/modem_bridge.py",
+    "build:backend": "pyinstaller --noconfirm --onefile --clean --name modem_bridge --distpath src-tauri/binaries --workpath build/backend --specpath build/backend src/backend/modem_bridge.py",
+    "build:icons": "tauri icon assets/dialtone-icon.svg",
+    "dev": "tauri dev",
+    "build": "npm run build:backend && tauri build",
+    "tauri": "tauri"
   },
   "repository": {
     "type": "git",
@@ -20,7 +24,8 @@
     "sms",
     "voice-over-usb",
     "pcm-audio",
-    "electron",
+    "tauri",
+    "rust",
     "windows"
   ],
   "author": "papa24-afk",
@@ -30,6 +35,6 @@
   },
   "homepage": "https://github.com/papa24-afk/Dialtone#readme",
   "devDependencies": {
-    "electron": "^33.0.0"
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

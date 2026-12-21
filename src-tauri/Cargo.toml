@@ -1,0 +1,21 @@
+[package]
+name = "dialtone"
+version = "1.1.0"
+description = "Dialtone - Desktop cellular communication suite for USB modems"
+authors = ["papa24-afk"]
+license = "MIT"
+repository = "https://github.com/papa24-afk/Dialtone"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

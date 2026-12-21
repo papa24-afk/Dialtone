@@ -54,6 +54,23 @@
     .animate-fadeIn {
       animation: subtle-fade 0.2s ease-out forwards;
     }
+
+    /* ---- Calm theme layer ----
+       One neutral dark palette with a single accent. No gradients, glows,
+       glass blur or decorative shadows, and no text smaller than 12px. */
+    [class*="bg-gradient-"] { background-image: none !important; background-color: #7663e8; }
+    [class*="shadow-"], [class*="shadow"] { box-shadow: none !important; }
+    [class*="backdrop-blur"] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    .blur-2xl, .blur-3xl, .blur-xl { display: none !important; }
+    .text-\[8px\], .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1.4 !important; }
+    .text-xs { font-size: 12.5px !important; }
+    .uppercase { text-transform: none !important; letter-spacing: 0 !important; }
+    .tracking-wider, .tracking-widest, .tracking-wide { letter-spacing: 0 !important; }
+    .font-extrabold, .font-black { font-weight: 600 !important; }
+    .rounded-3xl { border-radius: 14px !important; }
+    .rounded-2xl { border-radius: 12px !important; }
+    .animate-pulse { animation: none !important; }
+    button { transition: background-color .12s, color .12s, border-color .12s !important; }
   </style>
   <script>
     tailwind.config = {
@@ -62,22 +79,22 @@
         extend: {
           colors: {
             brand: {
-              50: '#f5f3ff',
-              100: '#ede9fe',
-              400: '#a78bfa',
-              500: '#8b5cf6',
-              600: '#7c3aed',
-              700: '#6366f1',
-              hover: '#6d28d9'
+              50: '#f3f1fe',
+              100: '#e6e2fc',
+              400: '#a597f5',
+              500: '#8a79ef',
+              600: '#7663e8',
+              700: '#6a57d9',
+              hover: '#6a57d9'
             },
             surface: {
-              base: '#090a10',
-              rail: '#0e101a',
-              panel: '#121522',
-              card: '#16192a',
-              hover: '#1e2238',
-              border: '#21263c',
-              borderLight: '#2c3350'
+              base: '#0d0e11',
+              rail: '#111215',
+              panel: '#15161a',
+              card: '#191a1f',
+              hover: '#212228',
+              border: '#25272d',
+              borderLight: '#31333a'
             }
           }
         }
@@ -103,8 +120,8 @@
               <stop offset="100%" stopColor="#d946ef" />
             </linearGradient>
           </defs>
-          <path d="M7 6C7 4.89543 7.89543 4 9 4H16C22.6274 4 28 9.37258 28 16C28 22.6274 22.6274 28 16 28H9C7.89543 28 7 27.1046 7 26V6Z" fill="url(#dialtoneGrad)" />
-          <path d="M12 9.5C12 8.67157 12.6716 8 13.5 8H16C20.4183 8 24 11.5817 24 16C24 20.4183 20.4183 24 16 24H13.5C12.6716 24 12 23.3284 12 22.5V9.5Z" fill="#0e101a" />
+          <path d="M7 6C7 4.89543 7.89543 4 9 4H16C22.6274 4 28 9.37258 28 16C28 22.6274 22.6274 28 16 28H9C7.89543 28 7 27.1046 7 26V6Z" fill="#7663e8" />
+          <path d="M12 9.5C12 8.67157 12.6716 8 13.5 8H16C20.4183 8 24 11.5817 24 16C24 20.4183 20.4183 24 16 24H13.5C12.6716 24 12 23.3284 12 22.5V9.5Z" fill="#111215" />
         </svg>
       ),
       Home: () => (
@@ -310,11 +327,34 @@
     };
 
     // --- Helper Functions ---
+    // One neutral avatar style everywhere (stored per-contact colours are ignored).
+    const AVATAR_STYLE = { backgroundColor: '#2a2c33', color: '#e4e4e7' };
+
     function getGreeting() {
       const hour = new Date().getHours();
-      if (hour < 12) return "Good Morning,";
-      if (hour < 17) return "Good Afternoon,";
-      return "Good Evening,";
+      if (hour < 12) return "Good morning";
+      if (hour < 17) return "Good afternoon";
+      return "Good evening";
+    }
+
+    // Maps received signal strength (dBm) to a label, text colour and bar colour.
+    function signalQuality(dbm, percent) {
+      if (!dbm || dbm <= -113 || !percent) return { label: "No signal", cls: "text-slate-400", bar: "bg-slate-500" };
+      if (dbm >= -70) return { label: "Excellent", cls: "text-emerald-400", bar: "bg-emerald-400" };
+      if (dbm >= -85) return { label: "Good", cls: "text-emerald-400", bar: "bg-emerald-400" };
+      if (dbm >= -100) return { label: "Fair", cls: "text-amber-300", bar: "bg-amber-400" };
+      return { label: "Weak", cls: "text-rose-400", bar: "bg-rose-400" };
+    }
+
+    // Short registration/SIM summary derived from the live modem status.
+    function registrationState(status) {
+      if (status.modem_connected) {
+        return status.network_registered
+          ? { label: "Registered", cls: "text-emerald-400" }
+          : { label: "Not registered", cls: "text-amber-300" };
+      }
+      if (status.mbim_mode) return { label: "Data mode only", cls: "text-amber-300" };
+      return { label: "No modem", cls: "text-slate-400" };
     }
 
     function formatPhoneNumber(num) {
@@ -364,33 +404,50 @@
       const [currentNav, setCurrentNav] = useState("home");
       
       // Modem Status
+      // Neutral "not connected yet" values until the backend reports the real modem state.
       const [status, setStatus] = useState({
-        carrier: "Telecel Ghana",
-        network_type: "3G (HSPA)",
-        signal_dbm: -59,
-        signal_percent: 87,
-        port: "COM7",
-        audio_port: "COM6",
+        modem_connected: false,
+        carrier: "Connecting...",
+        network_type: "Offline",
+        signal_dbm: 0,
+        signal_percent: 0,
+        port: "Disconnected",
+        audio_port: "Disconnected",
         call_state: "IDLE", // IDLE, DIALING, RINGING, CONNECTED, INCOMING, HELD
         active_number: "",
         caller_id: "",
         contact_name: "",
-        model: "Huawei K4201",
-        imei: "867637002527233",
-        firmware: "22.158.41.00.5011"
+        model: "Searching for Modem...",
+        imei: "N/A",
+        firmware: "N/A"
       });
+
+      // Backend reachability: null = not checked yet, true = answering, false = unreachable.
+      const [backendOnline, setBackendOnline] = useState(null);
+
+      // Small notification shown at the bottom-right (errors and confirmations).
+      const [toast, setToast] = useState(null);
+      const toastTimerRef = useRef(null);
+      const showToast = (text, kind = "error") => {
+        setToast({ text, kind });
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setToast(null), 4500);
+      };
+
+      // In-app confirmation dialog (used instead of window.confirm, which is not
+      // guaranteed to be shown by every desktop webview).
+      const [confirmDialog, setConfirmDialog] = useState(null); // { message, resolve }
+      const askConfirm = (message) => new Promise((resolve) => setConfirmDialog({ message, resolve }));
+      const closeConfirm = (answer) => {
+        if (confirmDialog) confirmDialog.resolve(answer);
+        setConfirmDialog(null);
+      };
 
       // Audio & Call Controls
       const [callDurationSec, setCallDurationSec] = useState(0);
       const [isMuted, setIsMuted] = useState(false);
       const [speakerEnabled, setSpeakerEnabled] = useState(true);
       const [inCallDtmfOpen, setInCallDtmfOpen] = useState(false);
-      const [isRecording, setIsRecording] = useState(false);
-      const [activeMicDevice, setActiveMicDevice] = useState("Microphone Array (Realtek Audio)");
-      const [activeSpeakerDevice, setActiveSpeakerDevice] = useState("Speakers (Realtek Audio)");
-      const [dspEchoCancel, setDspEchoCancel] = useState(true);
-      const [dspNoiseSuppression, setDspNoiseSuppression] = useState(true);
-      const [dspGainControl, setDspGainControl] = useState(true);
 
       // Incoming Call Modal
       const [incomingCall, setIncomingCall] = useState(null);
@@ -517,19 +574,25 @@
           ]);
         });
 
-        es.addEventListener("new_sms", () => {
+        // The backend emits "sms_received" for new inbound texts (older UI builds listened
+        // for "new_sms", which is never sent, so the inbox did not refresh live).
+        const refreshSms = () => {
           loadConversations();
           if (selectedConvNumber) {
             loadMessages(selectedConvNumber);
           }
+        };
+        es.addEventListener("sms_received", (e) => {
+          refreshSms();
+          try {
+            const msg = JSON.parse(e.data).data;
+            if (msg && msg.phone_number !== selectedConvNumber) {
+              showToast(`New SMS from ${msg.phone_number}`, "info");
+            }
+          } catch (err) {}
         });
-
-        es.addEventListener("sms_sent", () => {
-          loadConversations();
-          if (selectedConvNumber) {
-            loadMessages(selectedConvNumber);
-          }
-        });
+        es.addEventListener("sms_sent", refreshSms);
+        es.addEventListener("sms_failed", refreshSms);
 
         return () => {
           es.close();
@@ -585,10 +648,17 @@
         try {
           const r = await fetch(`${API_BASE}/api/status`);
           const data = await r.json();
+          setBackendOnline(true);
           setStatus(prev => ({ ...prev, ...data }));
           setIsMuted(data.is_muted ?? false);
           setSpeakerEnabled(data.speaker_enabled ?? true);
-        } catch (e) {}
+          // Keep the on-screen call timer in step with the backend (e.g. after a reload mid-call).
+          if (typeof data.call_duration === "number" && data.call_state && data.call_state !== "IDLE") {
+            setCallDurationSec(data.call_duration);
+          }
+        } catch (e) {
+          setBackendOnline(false);
+        }
       };
 
       const fetchUssdState = async () => {
@@ -662,13 +732,20 @@
           return;
         }
         try {
-          await fetch(`${API_BASE}/api/dial`, {
+          const r = await fetch(`${API_BASE}/api/dial`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ number: num })
           });
+          const res = await r.json();
+          if (res.status === "error") {
+            showToast(`Cannot place call: ${res.error || "unknown error"}`);
+            return;
+          }
           setCurrentNav("calls");
-        } catch (e) {}
+        } catch (e) {
+          showToast("Cannot reach the Dialtone service. Is it running?");
+        }
       };
 
       const handleHangup = async () => {
@@ -732,7 +809,7 @@
       const handleSaveContact = async () => {
         if (!newContactName.trim() || !newContactPhone.trim()) return;
         try {
-          await fetch(`${API_BASE}/api/contacts/save`, {
+          const r = await fetch(`${API_BASE}/api/contacts/save`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -741,15 +818,21 @@
               category: newContactCategory
             })
           });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
           setNewContactName("");
           setNewContactPhone("");
           setShowAddContact(false);
           loadContacts();
           loadConversations();
-        } catch (e) {}
+          showToast("Contact saved", "success");
+        } catch (e) {
+          showToast("Could not save the contact. Is the Dialtone service running?");
+        }
       };
 
       const handleDeleteContact = async (id) => {
+        const c = contacts.find(x => x.id === id);
+        if (!(await askConfirm(`Delete contact ${c ? `"${c.name}"` : ""}? This cannot be undone.`))) return;
         try {
           await fetch(`${API_BASE}/api/contacts/delete`, {
             method: "POST",
@@ -767,14 +850,21 @@
         setMsgDraft("");
         setIsSendingMsg(true);
         try {
-          await fetch(`${API_BASE}/api/sms/send`, {
+          const r = await fetch(`${API_BASE}/api/sms/send`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ to: selectedConvNumber, text })
           });
+          const res = await r.json();
+          if (res.status !== "sent") {
+            showToast(`SMS not sent: ${res.error || "modem did not confirm delivery"}`);
+          }
           loadMessages(selectedConvNumber);
           loadConversations();
-        } catch (e) {} finally {
+        } catch (e) {
+          setMsgDraft(text); // give the text back so it is not lost
+          showToast("Cannot reach the Dialtone service. Message not sent.");
+        } finally {
           setIsSendingMsg(false);
         }
       };
@@ -783,11 +873,15 @@
         if (!newMsgTo.trim() || !newMsgText.trim() || isSendingMsg) return;
         setIsSendingMsg(true);
         try {
-          await fetch(`${API_BASE}/api/sms/send`, {
+          const r = await fetch(`${API_BASE}/api/sms/send`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ to: newMsgTo.trim(), text: newMsgText.trim() })
           });
+          const res = await r.json();
+          if (res.status !== "sent") {
+            showToast(`SMS not sent: ${res.error || "modem did not confirm delivery"}`);
+          }
           const dest = newMsgTo.trim();
           setNewMsgTo("");
           setNewMsgText("");
@@ -795,12 +889,15 @@
           setSelectedConvNumber(dest);
           loadMessages(dest);
           loadConversations();
-        } catch (e) {} finally {
+        } catch (e) {
+          showToast("Cannot reach the Dialtone service. Message not sent.");
+        } finally {
           setIsSendingMsg(false);
         }
       };
 
       const handleDeleteConversation = async (number) => {
+        if (!(await askConfirm(`Delete the whole conversation with ${number}? This cannot be undone.`))) return;
         try {
           await fetch(`${API_BASE}/api/conversations/delete`, {
             method: "POST",
@@ -857,8 +954,17 @@
         } catch (e) {}
       };
 
-      const handleTestAudioChime = () => {
+      const handleTestAudioChime = async () => {
         setIsAudioTesting(true);
+        setTimeout(() => setIsAudioTesting(false), 1200);
+        // Play the test tone through the backend's WinMM output, the same audio path that
+        // call audio uses, so this really tests what the caller's voice will go through.
+        try {
+          const r = await fetch(`${API_BASE}/api/audio/test`, { method: "POST" });
+          if (r.ok) return;
+        } catch (e) {}
+        // Backend unreachable: fall back to a local beep so the speakers can still be checked.
+        showToast("Dialtone service unavailable - playing a local test beep instead.", "info");
         try {
           const ctx = new (window.AudioContext || window.webkitAudioContext)();
           const osc = ctx.createOscillator();
@@ -873,10 +979,13 @@
           osc.start();
           osc.stop(ctx.currentTime + 0.5);
         } catch (e) {}
-        setTimeout(() => setIsAudioTesting(false), 2000);
       };
 
       const totalUnreadSMS = conversations.reduce((acc, c) => acc + (c.unread_count || 0), 0);
+      // Missed calls today (backend timestamps are local "YYYY-MM-DD HH:MM:SS").
+      const _now = new Date();
+      const todayStr = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getDate()).padStart(2, "0")}`;
+      const missedToday = callHistory.filter(c => c.status === "missed" && (c.started_at || "").startsWith(todayStr)).length;
       const isCallActive = status.call_state === "CONNECTED" || status.call_state === "DIALING" || status.call_state === "RINGING" || status.call_state === "HELD";
       const selectedConv = conversations.find(c => c.phone_number === selectedConvNumber) || (selectedConvNumber ? { phone_number: selectedConvNumber, contact_name: null } : null);
 
@@ -887,7 +996,9 @@
       });
 
       // Operator initials for circle badge
-      const operatorInitial = status.carrier.slice(0, 2).toUpperCase() || "OP";
+      const operatorInitial = status.modem_connected ? ((status.carrier || "").slice(0, 2).toUpperCase() || "OP") : "–";
+      const sigQ = signalQuality(status.signal_dbm, status.signal_percent);
+      const regState = registrationState(status);
 
       return (
         <div className="flex h-screen w-screen bg-surface-base text-slate-100 select-none overflow-hidden font-sans">
@@ -912,7 +1023,7 @@
                   onClick={() => setCurrentNav("home")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-sm font-medium transition-all ${
                     currentNav === "home" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -924,7 +1035,7 @@
                   onClick={() => setCurrentNav("calls")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-sm font-medium transition-all ${
                     currentNav === "calls" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -934,16 +1045,16 @@
                   </div>
                   {isCallActive ? (
                     <span className="w-2.5 h-2.5 bg-emerald-400 rounded-full animate-ping"></span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-brand-600/40 text-brand-400 text-[10px] font-bold">2</span>
-                  )}
+                  ) : missedToday > 0 ? (
+                    <span title={`${missedToday} missed call${missedToday === 1 ? "" : "s"} today`} className="px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-300 text-[10px] font-bold">{missedToday}</span>
+                  ) : null}
                 </button>
 
                 <button 
                   onClick={() => setCurrentNav("messages")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-sm font-medium transition-all ${
                     currentNav === "messages" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -951,16 +1062,18 @@
                     <Icon.MessageSquare />
                     <span>Messages</span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-brand-600 text-white text-[10px] font-bold shadow-sm">
-                    {totalUnreadSMS || 3}
-                  </span>
+                  {totalUnreadSMS > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-brand-600 text-white text-[10px] font-bold shadow-sm">
+                      {totalUnreadSMS}
+                    </span>
+                  )}
                 </button>
 
                 <button 
                   onClick={() => setCurrentNav("ussd")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-sm font-medium transition-all ${
                     currentNav === "ussd" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -977,7 +1090,7 @@
                   onClick={() => setCurrentNav("contacts")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-sm font-medium transition-all ${
                     currentNav === "contacts" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -989,7 +1102,7 @@
                   onClick={() => setCurrentNav("devices")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-sm font-medium transition-all ${
                     currentNav === "devices" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -1001,7 +1114,7 @@
                   onClick={() => setCurrentNav("audio")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-sm font-medium transition-all ${
                     currentNav === "audio" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -1013,7 +1126,7 @@
                   onClick={() => setCurrentNav("settings")}
                   className={`w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-sm font-medium transition-all ${
                     currentNav === "settings" 
-                      ? "bg-brand-600/20 text-white border border-brand-500/30 shadow-md shadow-brand-600/10" 
+                      ? "bg-surface-hover text-white border border-transparent" 
                       : "text-slate-400 hover:text-slate-200 hover:bg-surface-hover/70"
                   }`}
                 >
@@ -1024,18 +1137,7 @@
             </div>
 
             {/* Bottom Dialtone Promo/Brand Card (Reference Image Bottom Left) */}
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-brand-900/40 via-surface-panel to-surface-card border border-brand-500/20 shadow-lg relative overflow-hidden">
-              <div className="w-8 h-8 rounded-xl bg-brand-600/30 flex items-center justify-center mb-2.5 text-brand-400">
-                <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 15c3-6 6-6 9 0s6 6 9 0" />
-                </svg>
-              </div>
-              <h4 className="text-xs font-bold text-white tracking-wide">Dialtone</h4>
-              <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
-                Your cellular network. One beautiful experience.
-              </p>
-              <span className="text-[9px] font-mono text-slate-500 mt-2 block">v1.0.0</span>
-            </div>
+            <div className="px-3 py-2 text-xs text-slate-500">Dialtone v1.1.0</div>
           </aside>
 
           {/* ============================================================== */}
@@ -1044,7 +1146,7 @@
           <div className="flex-1 flex flex-col h-full overflow-hidden bg-surface-base">
             
             {/* Top Windows Compact Modem / Network Bar (Reference Image Header) */}
-            <header className="h-14 bg-surface-rail/90 border-b border-surface-border px-6 flex items-center justify-between text-xs text-slate-300 flex-shrink-0 z-10 backdrop-blur-md">
+            <header className="h-14 bg-surface-base border-b border-surface-border px-6 flex items-center justify-between text-xs text-slate-300 flex-shrink-0 z-10 [&_.rounded-full]:rounded-lg">
               
               {/* Left Top Bar: Active Modem Pill & Operator Pill */}
               <div className="flex items-center gap-3">
@@ -1054,7 +1156,7 @@
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-card border transition-all shadow-sm cursor-pointer ${
                     status.modem_connected !== false ? "border-surface-border hover:border-brand-500/40" : (status.mbim_mode ? "border-amber-500/40 bg-amber-950/20 hover:border-amber-400/60" : "border-surface-border/50")
                   }`}
-                  title={status.mbim_mode ? "Huawei modem in Data Mode. Re-insert USB dongle to activate Voice & SMS." : ""}
+                  title={status.mbim_mode ? "Modem is in data-only (Mobile Broadband) mode. Voice & SMS need serial mode." : ""}
                 >
                   <span className={`w-2 h-2 rounded-full ${status.modem_connected !== false ? "bg-emerald-400 animate-pulse" : (status.mbim_mode ? "bg-amber-400 animate-pulse" : "bg-slate-500")}`}></span>
                   <span className={`font-semibold ${status.modem_connected !== false ? "text-slate-200" : (status.mbim_mode ? "text-amber-200" : "text-slate-400")}`}>
@@ -1070,7 +1172,9 @@
                     {status.carrier || "Cellular Disconnected"}
                   </span>
                   <span className="px-1.5 py-0.2 rounded bg-surface-panel border border-surface-border text-[10px] font-mono font-bold text-slate-400">
-                    {status.modem_connected !== false ? (status.network_type.includes("4G") ? "4G" : "3G") : (status.mbim_mode ? "Data Mode" : "Offline")}
+                    {status.modem_connected !== false
+                      ? (/4G|LTE/.test(status.network_type || "") ? "4G" : /2G|EDGE|GPRS|GSM/.test(status.network_type || "") ? "2G" : "3G")
+                      : (status.mbim_mode ? "Data Mode" : "Offline")}
                   </span>
                 </div>
               </div>
@@ -1083,29 +1187,30 @@
                   className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-card border border-surface-border hover:border-brand-500/40 cursor-pointer text-slate-300 transition-all"
                 >
                   <Icon.Volume />
-                  <span className="font-medium text-[11px] truncate max-w-[140px]">{activeSpeakerDevice}</span>
+                  <span className="font-medium text-[11px] truncate max-w-[140px]">{speakerEnabled ? "Default speaker" : "Speaker muted"}</span>
                   <Icon.ChevronDown />
                 </div>
 
-                {/* Notification Bell */}
-                <div className="relative p-2 rounded-full bg-surface-card border border-surface-border hover:bg-surface-hover cursor-pointer transition-all">
+                {/* Notification Bell: unread SMS indicator, opens Messages */}
+                <button
+                  onClick={() => setCurrentNav("messages")}
+                  title={totalUnreadSMS > 0 ? `${totalUnreadSMS} unread message${totalUnreadSMS === 1 ? "" : "s"}` : "No unread messages"}
+                  className="relative p-2 rounded-full bg-surface-card border border-surface-border hover:bg-surface-hover cursor-pointer transition-all"
+                >
                   <Icon.Bell />
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full animate-ping"></span>
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full"></span>
-                </div>
-
-                {/* Window Control Buttons */}
-                <div className="flex items-center gap-2.5 text-slate-400 pl-2 border-l border-surface-border">
-                  <button className="hover:text-white transition-colors text-sm px-1 font-mono">—</button>
-                  <button className="hover:text-white transition-colors text-xs px-1 font-mono">□</button>
-                  <button className="hover:text-rose-400 transition-colors text-sm px-1 font-mono">✕</button>
-                </div>
+                  {totalUnreadSMS > 0 && (
+                    <>
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full animate-ping"></span>
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full"></span>
+                    </>
+                  )}
+                </button>
               </div>
             </header>
 
             {/* Persistent Active Call Floating Banner (Visible if user navigates away) */}
             {isCallActive && currentNav !== "calls" && (
-              <div className="bg-gradient-to-r from-brand-950/90 via-surface-card to-surface-card border-b border-brand-500/40 px-6 py-2.5 flex items-center justify-between shadow-2xl z-30 transition-all flex-shrink-0 animate-fadeIn">
+              <div className="bg-surface-card border-b border-surface-border px-6 py-2.5 flex items-center justify-between shadow-2xl z-30 transition-all flex-shrink-0 animate-fadeIn">
                 <div className="flex items-center gap-4">
                   <div className="w-9 h-9 rounded-full bg-brand-600 flex items-center justify-center font-bold text-white shadow-md">
                     {getInitials(status.contact_name || status.active_number) || <Icon.User />}
@@ -1173,6 +1278,31 @@
               </div>
             )}
 
+            {/* Backend unreachable banner */}
+            {backendOnline === false && (
+              <div className="bg-amber-950/60 border-b border-amber-500/40 px-6 py-2 flex items-center gap-3 text-xs text-amber-200 flex-shrink-0 animate-fadeIn">
+                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse flex-shrink-0"></span>
+                <span>
+                  The Dialtone modem service is not responding. Retrying automatically...
+                  If this persists, restart Dialtone. Logs: %APPDATA%\Dialtone\logs\backend.log
+                </span>
+              </div>
+            )}
+
+            {/* Toast notification */}
+            {toast && (
+              <div
+                onClick={() => setToast(null)}
+                className={`fixed bottom-6 right-6 z-[60] max-w-sm px-4 py-3 rounded-2xl border shadow-2xl text-xs font-medium cursor-pointer animate-fadeIn ${
+                  toast.kind === "success" ? "bg-emerald-950/95 border-emerald-500/40 text-emerald-200"
+                  : toast.kind === "info" ? "bg-surface-card border-brand-500/40 text-slate-200"
+                  : "bg-rose-950/95 border-rose-500/40 text-rose-200"
+                }`}
+              >
+                {toast.text}
+              </div>
+            )}
+
             {/* ============================================================== */}
             {/* VIEW ROUTER */}
             {/* ============================================================== */}
@@ -1182,42 +1312,21 @@
               {/* 1. DIALTONE HOME DASHBOARD (Exact Match to Reference Image) */}
               {/* ------------------------------------------------------------ */}
               {currentNav === "home" && (
-                <div className="flex-1 flex flex-col p-6 overflow-y-auto bg-surface-base animate-fadeIn space-y-6">
+                <div className="flex-1 flex flex-col p-6 overflow-y-auto bg-surface-base animate-fadeIn space-y-6 [&>*]:shrink-0">
                   
                   {/* HERO BANNER: Mountain Panorama + Connection Summary (Reference Top) */}
-                  <div className="relative rounded-3xl overflow-hidden border border-surface-border bg-gradient-to-b from-[#131728] via-[#101320] to-[#0c0e18] p-7 shadow-2xl">
-                    {/* Embedded SVG Mountain Panorama Background */}
-                    <div className="absolute inset-0 pointer-events-none opacity-25 overflow-hidden">
-                      <svg viewBox="0 0 1200 400" preserveAspectRatio="none" className="w-full h-full">
-                        <defs>
-                          <linearGradient id="mtnGrad1" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#4f46e5" stopOpacity="0.8"/>
-                            <stop offset="100%" stopColor="#0c0e18" stopOpacity="0.95"/>
-                          </linearGradient>
-                          <linearGradient id="mtnGrad2" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#818cf8" stopOpacity="0.5"/>
-                            <stop offset="100%" stopColor="#090a10" stopOpacity="1"/>
-                          </linearGradient>
-                        </defs>
-                        <path d="M0,280 L180,120 L320,240 L500,80 L720,220 L940,60 L1200,260 L1200,400 L0,400 Z" fill="url(#mtnGrad1)" />
-                        <path d="M0,320 L260,180 L420,290 L640,140 L880,270 L1100,160 L1200,250 L1200,400 L0,400 Z" fill="url(#mtnGrad2)" opacity="0.7" />
-                      </svg>
-                    </div>
-
+                  <div className="relative rounded-xl border border-surface-border bg-surface-panel p-6">
                     {/* Top Hero Text */}
-                    <div className="relative z-10 flex items-start justify-between mb-6">
+                    <div className="relative z-10 flex items-start justify-between mb-5">
                       <div>
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                          CELLULAR CONNECTION
-                        </span>
-                        <h1 className="text-3xl font-extrabold text-white tracking-tight mt-1">
+                        <h1 className="text-2xl font-semibold text-white">
                           {getGreeting()}
                         </h1>
-                        <p className="text-xs text-slate-300 mt-1">
-                          {status.modem_connected !== false 
+                        <p className="text-sm text-slate-400 mt-1">
+                          {status.modem_connected !== false
                             ? "Your device is connected and ready." 
                             : (status.mbim_mode 
-                              ? "Huawei modem detected in Data mode. Re-insert USB dongle to activate Voice & SMS." 
+                              ? "A modem was found in data-only mode. Voice & SMS are not available in this mode."
                               : "Plug in your cellular USB modem to connect.")}
                         </p>
                       </div>
@@ -1229,9 +1338,9 @@
                           Connected
                         </span>
                       ) : (status.mbim_mode ? (
-                        <span className="px-3.5 py-1.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-semibold flex items-center gap-2 shadow-lg shadow-amber-500/10" title="Reconnect USB dongle to enable Voice & SMS">
+                        <span className="px-3.5 py-1.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-semibold flex items-center gap-2 shadow-lg shadow-amber-500/10" title="Voice & SMS need the modem in serial mode">
                           <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-                          Broadband Mode • Reconnect for Voice
+                          Data-only mode
                         </span>
                       ) : (
                         <span className="px-3.5 py-1.5 rounded-full bg-surface-panel text-slate-400 border border-surface-border text-xs font-semibold flex items-center gap-2">
@@ -1242,7 +1351,7 @@
                     </div>
 
                     {/* Embedded Modem & Parameter Strip (Reference Image Inside Hero) */}
-                    <div className="relative z-10 rounded-2xl bg-surface-base/80 backdrop-blur-md border border-surface-border p-4 grid grid-cols-2 md:grid-cols-6 gap-4 items-center">
+                    <div className="relative z-10 rounded-2xl bg-surface-base/80 backdrop-blur-md border border-surface-border p-4 grid grid-cols-3 2xl:grid-cols-6 gap-4 items-center">
                       {/* Dongle Graphic + Name */}
                       <div className="flex items-center gap-3 border-r border-surface-border/60 pr-2">
                         <div className="w-10 h-10 rounded-xl bg-surface-card border border-surface-border flex items-center justify-center text-brand-400 flex-shrink-0">
@@ -1256,7 +1365,7 @@
                             <span>{status.model}</span>
                             <Icon.ChevronRight />
                           </h4>
-                          <span className="text-[10px] text-slate-400">USB Modem</span>
+                          <span className="text-[10px] text-slate-400">Cellular modem</span>
                         </div>
                       </div>
 
@@ -1282,24 +1391,26 @@
                         <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">Signal</span>
                         <div className="flex items-center gap-1.5 mt-1">
                           <Icon.Signal />
-                          <span className="text-xs font-bold text-slate-100 font-mono">{status.signal_dbm} dBm <span className="text-[10px] text-emerald-400 font-normal font-sans">(Good)</span></span>
+                          <span className="text-xs font-bold text-slate-100 font-mono">
+                            {sigQ.label === "No signal" ? "--" : `${status.signal_dbm} dBm`}{" "}
+                            <span className={`text-[10px] font-normal font-sans ${sigQ.cls}`}>({sigQ.label})</span>
+                          </span>
                         </div>
                       </div>
 
-                      {/* SIM */}
+                      {/* SIM / modem link */}
                       <div className="border-r border-surface-border/60 pr-2">
                         <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">SIM</span>
                         <div className="flex items-center gap-1.5 mt-1">
                           <Icon.SimCard />
-                          <span className="text-xs font-bold text-slate-100">Ready</span>
+                          <span className="text-xs font-bold text-slate-100">{status.modem_connected ? "Ready" : "Unavailable"}</span>
                         </div>
                       </div>
 
                       {/* Registration */}
                       <div>
                         <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-semibold">Registration</span>
-                        <span className="text-xs font-bold text-emerald-400 mt-1 block">Registered</span>
-                        <span className="text-[10px] text-slate-500 block">(Home Network)</span>
+                        <span className={`text-xs font-bold mt-1 block ${regState.cls}`}>{regState.label}</span>
                       </div>
                     </div>
                   </div>
@@ -1311,16 +1422,18 @@
                         <Icon.AlertCircle className="w-5 h-5" />
                       </div>
                       <div className="text-xs space-y-1">
-                        <h4 className="font-bold text-amber-300 text-sm">Huawei K4201 in Broadband Data Mode</h4>
+                        <h4 className="font-bold text-amber-300 text-sm">{status.model} is in data-only mode</h4>
                         <p className="text-slate-300 leading-relaxed">
-                          Windows initialized this modem in Mobile Broadband data mode. To enable Voice Calls, SMS, and USSD: <strong className="text-amber-200">Unplug the USB dongle and plug it back into your PC now</strong>. Dialtone's automatic switcher is monitoring in the background and will immediately activate Voice &amp; Serial mode (COM7/COM6) and lock it permanently in hardware flash memory.
+                          Windows is using this modem as Mobile Broadband (internet only), so Voice Calls, SMS and USSD are unavailable.
+                          {" "}<strong className="text-amber-200">If it is a Huawei USB dongle, unplug it and plug it back in</strong>: Dialtone's automatic switcher is watching and will move it to Voice &amp; Serial mode.
+                          {" "}Built-in laptop modems (for example Intel or Qualcomm WWAN) usually do not support voice calls.
                         </p>
                       </div>
                     </div>
                   )}
 
                   {/* ACTION QUICK-BAR: 6 Sleek Action Cards (Reference Image Middle Row) */}
-                  <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-3 2xl:grid-cols-6 gap-3 [&>div]:whitespace-nowrap [&>div]:gap-2">
                     {/* Make a Call */}
                     <div 
                       onClick={() => setCurrentNav("calls")}
@@ -1395,10 +1508,10 @@
                   </div>
 
                   {/* MODULAR SECTION: Left Activity Card + Center Data/Network + Right Sidebar Cards */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    
-                    {/* LEFT / CENTER-LEFT: Recent Activity Card (Reference Image 5-column span) */}
-                    <div className="lg:col-span-5 p-5 rounded-3xl bg-surface-card border border-surface-border space-y-4 shadow-xl flex flex-col justify-between">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-12 gap-6">
+
+                    {/* LEFT / CENTER-LEFT: Recent Activity Card */}
+                    <div className="2xl:col-span-5 p-5 rounded-3xl bg-surface-card border border-surface-border space-y-4 shadow-xl flex flex-col justify-between">
                       <div>
                         {/* Header with Switcher Tabs */}
                         <div className="flex items-center justify-between border-b border-surface-border/60 pb-3 mb-3">
@@ -1513,7 +1626,7 @@
                                 <div className="flex items-center gap-3 truncate">
                                   <div 
                                     className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs text-white shadow-sm flex-shrink-0"
-                                    style={{ backgroundColor: conv.avatar_color || '#8b5cf6' }}
+                                    style={AVATAR_STYLE}
                                   >
                                     {getInitials(conv.contact_name || conv.phone_number) || <Icon.User className="w-4 h-4" />}
                                   </div>
@@ -1531,6 +1644,20 @@
                             ))
                           )}
 
+                          {((dashboardActivityTab === "calls" && callHistory.length === 0) ||
+                            (dashboardActivityTab === "messages" && conversations.length === 0) ||
+                            (dashboardActivityTab === "ussd" && ussdHistory.length === 0)) && (
+                            <div className="py-10 flex flex-col items-center text-center text-slate-500">
+                              <Icon.Clock />
+                              <p className="text-xs font-medium text-slate-400 mt-2">
+                                {dashboardActivityTab === "calls" ? "No calls yet" : dashboardActivityTab === "messages" ? "No messages yet" : "No USSD requests yet"}
+                              </p>
+                              <p className="text-[11px] mt-1">
+                                {dashboardActivityTab === "calls" ? "Calls you make or receive will show up here." : dashboardActivityTab === "messages" ? "Texts you send or receive will show up here." : "Balance checks and other USSD codes will show up here."}
+                              </p>
+                            </div>
+                          )}
+
                           {dashboardActivityTab === "ussd" && (
                             ussdHistory.slice(0, 4).map((u, i) => (
                               <div key={i} className="p-2.5 rounded-2xl bg-surface-panel/40 border border-surface-border text-xs font-mono space-y-1">
@@ -1544,7 +1671,7 @@
                     </div>
 
                     {/* CENTER STACK: Live Carrier Account & Network Information (Reference Image 4-column span) */}
-                    <div className="lg:col-span-4 space-y-6">
+                    <div className="2xl:col-span-4 space-y-6">
                       
                       {/* Carrier Account & Live Balance Card */}
                       <div className="p-5 rounded-3xl bg-surface-card border border-surface-border space-y-3.5 shadow-xl">
@@ -1553,10 +1680,17 @@
                             <Icon.BarChart />
                             <h3 className="text-sm font-bold text-white tracking-tight">Account & Services</h3>
                           </div>
-                          <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                            Active SIM
-                          </span>
+                          {status.modem_connected ? (
+                            <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                              Active SIM
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                              SIM unavailable
+                            </span>
+                          )}
                         </div>
 
                         <div>
@@ -1640,20 +1774,18 @@
                             <span className="font-semibold text-slate-200">{status.carrier}</span>
                           </div>
                           <div className="flex justify-between py-0.5">
-                            <span className="text-slate-400">Radio Technology</span>
-                            <span className="font-semibold text-slate-200 font-mono">HSPA+ / WCDMA</span>
+                            <span className="text-slate-400">Registration</span>
+                            <span className={`font-semibold ${regState.cls}`}>{regState.label}</span>
                           </div>
                           <div className="flex justify-between py-0.5">
-                            <span className="text-slate-400">SIM Status</span>
-                            <span className="font-semibold text-emerald-400">Active & Registered</span>
-                          </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-slate-400">Cellular Protocol</span>
-                            <span className="font-semibold text-slate-200">Circuit-Switched Voice & SMS</span>
+                            <span className="text-slate-400">AT / Audio Port</span>
+                            <span className="font-semibold text-slate-200 font-mono">{status.port} / {status.audio_port}</span>
                           </div>
                           <div className="flex justify-between py-0.5">
                             <span className="text-slate-400">Signal Quality</span>
-                            <span className="font-semibold text-emerald-400 font-mono">{status.signal_dbm} dBm ({status.signal_percent}%)</span>
+                            <span className={`font-semibold font-mono ${sigQ.cls}`}>
+                              {sigQ.label === "No signal" ? "No signal" : `${status.signal_dbm} dBm (${status.signal_percent}%)`}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -1661,7 +1793,7 @@
                     </div>
 
                     {/* RIGHTMOST STACK: Active Device, Signal Meter, Quick Stats, Promo (3-column span) */}
-                    <div className="lg:col-span-3 space-y-5">
+                    <div className="lg:col-span-2 2xl:col-span-3 grid grid-cols-1 lg:grid-cols-3 2xl:grid-cols-1 gap-5 2xl:content-start">
                       
                       {/* Active Device Card */}
                       <div 
@@ -1702,10 +1834,12 @@
                         <div className="pt-1">
                           <div className="flex justify-between text-[10px] text-slate-400 mb-1">
                             <span>Signal Strength</span>
-                            <span className="font-mono text-emerald-400">{status.signal_dbm} dBm (Good)</span>
+                            <span className={`font-mono ${sigQ.cls}`}>
+                              {sigQ.label === "No signal" ? "No signal" : `${status.signal_dbm} dBm (${sigQ.label})`}
+                            </span>
                           </div>
                           <div className="w-full h-1.5 bg-surface-panel rounded-full overflow-hidden">
-                            <div className="h-full bg-emerald-400 rounded-full w-[85%]"></div>
+                            <div className={`h-full rounded-full transition-all ${sigQ.bar}`} style={{ width: `${Math.max(0, Math.min(100, status.signal_percent || 0))}%` }}></div>
                           </div>
                         </div>
                       </div>
@@ -1752,26 +1886,15 @@
                         <div className="flex items-center justify-between text-xs py-1">
                           <div className="flex items-center gap-2 text-slate-300">
                             <Icon.Users className={`w-3.5 h-3.5 ${status.modem_connected ? "text-cyan-400" : "text-slate-500"}`} />
-                            <span>Mobile Data</span>
+                            <span>Modem</span>
                           </div>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            status.mbim_mode || status.modem_connected ? "text-emerald-400 bg-emerald-500/15 border border-emerald-500/30" : "text-slate-400 bg-surface-panel border border-surface-border"
+                            status.modem_connected ? "text-emerald-400 bg-emerald-500/15 border border-emerald-500/30"
+                            : status.mbim_mode ? "text-amber-300 bg-amber-500/15 border border-amber-500/30"
+                            : "text-slate-400 bg-surface-panel border border-surface-border"
                           }`}>
-                            {status.mbim_mode || status.modem_connected ? "Connected" : "Offline"}
+                            {status.modem_connected ? "Ready" : status.mbim_mode ? "Data only" : "Not detected"}
                           </span>
-                        </div>
-                      </div>
-
-                      {/* Brand Banner Card (Reference Bottom Right) */}
-                      <div className="relative rounded-3xl overflow-hidden p-5 border border-surface-border bg-gradient-to-br from-indigo-950/60 to-surface-card shadow-xl">
-                        <div className="relative z-10 space-y-3">
-                          <p className="text-xs font-bold text-white leading-snug">
-                            Stay connected,<br/>wherever you are.
-                          </p>
-                          <div className="flex items-center gap-2 pt-1">
-                            <Icon.DialtoneLogo />
-                            <span className="text-xs font-extrabold text-white tracking-tight">Dialtone</span>
-                          </div>
                         </div>
                       </div>
 
@@ -1861,7 +1984,7 @@
                                   <div className="flex items-center gap-3 overflow-hidden">
                                     <div 
                                       className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs text-white shadow-sm flex-shrink-0"
-                                      style={{ backgroundColor: c.avatar_color || '#8b5cf6' }}
+                                      style={AVATAR_STYLE}
                                     >
                                       {getInitials(c.name) || <Icon.User />}
                                     </div>
@@ -1988,8 +2111,8 @@
                         </div>
 
                         {/* In-Call Action Grid */}
-                        <div className="grid grid-cols-4 gap-4 w-full mb-8">
-                          <button 
+                        <div className="grid grid-cols-5 gap-3 w-full mb-8">
+                          <button
                             onClick={handleToggleMute}
                             className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all ${
                               isMuted ? "bg-rose-600 text-white border-rose-500" : "bg-surface-card hover:bg-surface-hover border-surface-border text-slate-200"
@@ -2019,25 +2142,7 @@
                             <span className="text-[11px] font-medium">Speaker</span>
                           </button>
 
-                          <button 
-                            onClick={() => setIsRecording(!isRecording)}
-                            className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all ${
-                              isRecording ? "bg-rose-600 text-white border-rose-500 animate-pulse" : "bg-surface-card hover:bg-surface-hover border-surface-border text-slate-200"
-                            }`}
-                          >
-                            <Icon.Disc />
-                            <span className="text-[11px] font-medium">{isRecording ? "Recording" : "Record"}</span>
-                          </button>
-
-                          <button 
-                            onClick={() => setCurrentNav("calls")}
-                            className="flex flex-col items-center gap-1.5 p-3 rounded-2xl bg-surface-card hover:bg-surface-hover border border-surface-border text-slate-200 transition-all"
-                          >
-                            <Icon.Plus />
-                            <span className="text-[11px] font-medium">Add Call</span>
-                          </button>
-
-                          <button 
+                          <button
                             onClick={handleHoldToggle}
                             className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl border transition-all ${
                               status.call_state === "HELD" ? "bg-amber-500 text-slate-900 border-amber-400 font-bold" : "bg-surface-card hover:bg-surface-hover border-surface-border text-slate-200"
@@ -2045,14 +2150,6 @@
                           >
                             {status.call_state === "HELD" ? <Icon.Play /> : <Icon.Pause />}
                             <span className="text-[11px] font-medium">{status.call_state === "HELD" ? "Resume" : "Hold"}</span>
-                          </button>
-
-                          <button 
-                            className="flex flex-col items-center gap-1.5 p-3 rounded-2xl bg-surface-card hover:bg-surface-hover border border-surface-border text-slate-200 transition-all opacity-60"
-                            title="Bluetooth routing"
-                          >
-                            <Icon.Bluetooth />
-                            <span className="text-[11px] font-medium">Bluetooth</span>
                           </button>
 
                           <button 
@@ -2248,7 +2345,7 @@
                               <div className="flex items-center gap-3 overflow-hidden">
                                 <div 
                                   className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-xs text-white flex-shrink-0 shadow-sm"
-                                  style={{ backgroundColor: c.avatar_color || '#8b5cf6' }}
+                                  style={AVATAR_STYLE}
                                 >
                                   {initials ? initials : <Icon.User className="w-5 h-5 text-white/90" />}
                                 </div>
@@ -2288,7 +2385,7 @@
                           <div className="flex items-center gap-3">
                             <div 
                               className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-xs text-white shadow-sm flex-shrink-0"
-                              style={{ backgroundColor: selectedConv.avatar_color || '#8b5cf6' }}
+                              style={AVATAR_STYLE}
                             >
                               {getInitials(selectedConv.contact_name || selectedConv.phone_number) || <Icon.User className="w-5 h-5 text-white/90" />}
                             </div>
@@ -2343,7 +2440,7 @@
                                     {!isOutbound && (
                                       <div 
                                         className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-[10px] text-white flex-shrink-0 mb-1"
-                                        style={{ backgroundColor: selectedConv.avatar_color || '#8b5cf6' }}
+                                        style={AVATAR_STYLE}
                                       >
                                         {getInitials(selectedConv.contact_name || selectedConv.phone_number) || <Icon.User className="w-3.5 h-3.5 text-white/90" />}
                                       </div>
@@ -2414,7 +2511,7 @@
               {/* 4. USSD INTERACTIVE MENU TERMINAL */}
               {/* ------------------------------------------------------------ */}
               {currentNav === "ussd" && (
-                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn">
+                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn [&>*]:shrink-0">
                   
                   {/* Header */}
                   <div className="mb-6 flex items-start justify-between">
@@ -2558,7 +2655,7 @@
               {/* 5. CONTACTS DIRECTORY */}
               {/* ------------------------------------------------------------ */}
               {currentNav === "contacts" && (
-                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn">
+                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn [&>*]:shrink-0">
                   <div className="flex items-center justify-between mb-6">
                     <div>
                       <h2 className="text-xl font-bold text-white tracking-tight">Contacts Directory</h2>
@@ -2580,7 +2677,7 @@
                           <div className="flex items-center gap-3">
                             <div 
                               className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm text-white shadow-sm"
-                              style={{ backgroundColor: c.avatar_color || '#8b5cf6' }}
+                              style={AVATAR_STYLE}
                             >
                               {getInitials(c.name) || <Icon.User />}
                             </div>
@@ -2632,7 +2729,7 @@
               {/* 6. DEVICES & COMPATIBILITY MATRIX */}
               {/* ------------------------------------------------------------ */}
               {currentNav === "devices" && (
-                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn">
+                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn [&>*]:shrink-0">
                   
                   {/* Header */}
                   <div className="mb-6">
@@ -2645,44 +2742,48 @@
                     
                     {/* Device Selector Cards Column */}
                     <div className="space-y-3">
-                      {/* Huawei K4201 (Active) */}
-                      <div className="p-4 rounded-2xl bg-surface-card border border-brand-500/50 shadow-md cursor-pointer transition-all">
+                      {/* Detected modem (live status from the backend) */}
+                      <div className={`p-4 rounded-2xl bg-surface-card border shadow-md transition-all ${status.modem_connected ? "border-brand-500/50" : "border-surface-border"}`}>
                         <div className="flex items-center justify-between mb-2">
                           <h4 className="text-sm font-bold text-white">{status.model}</h4>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold">
-                            Active
-                          </span>
+                          {status.modem_connected ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold">Connected</span>
+                          ) : status.mbim_mode ? (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold">Data mode</span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-400 border border-slate-500/30 text-[10px] font-semibold">Not detected</span>
+                          )}
                         </div>
-                        <p className="text-xs text-slate-400">High-Speed Cellular Adapter</p>
-                      </div>
-
-                      {/* Intel XMM 7360 (WWAN) */}
-                      <div className="p-4 rounded-2xl bg-surface-panel/60 border border-surface-border opacity-70 cursor-pointer transition-all hover:opacity-90">
-                        <div className="flex items-center justify-between mb-2">
-                          <h4 className="text-sm font-bold text-slate-200">Intel XMM 7360</h4>
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold">
-                            Not tested
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-400">Built-in WWAN (MBIM)</p>
+                        <p className="text-xs text-slate-400">
+                          {status.modem_connected ? "Voice, SMS and USSD ready" : status.mbim_mode ? "Data-only mode: voice & SMS unavailable" : "Plug in a supported USB modem"}
+                        </p>
                       </div>
                     </div>
 
                     {/* Detailed Specifications & Capability Matrix */}
                     <div className="md:col-span-2 p-6 rounded-3xl bg-surface-card border border-surface-border space-y-6 shadow-xl">
-                      <div className="flex items-center justify-between border-b border-surface-border pb-3">
+                      <div className="border-b border-surface-border pb-3">
                         <h3 className="text-base font-bold text-white">{status.model} Details</h3>
-                        <span className="text-xs text-slate-400 font-mono">Vid: 0x12d1 • Pid: 0x140c</span>
+                        <span className="text-xs text-slate-400 font-mono block mt-1">AT port: {status.port} • Audio port: {status.audio_port}</span>
                       </div>
 
                       {/* Specs Table */}
                       <div className="grid grid-cols-2 gap-3 text-xs">
-                        <div><span className="text-slate-400">Manufacturer:</span> <strong className="text-slate-200">Huawei Technologies</strong></div>
+                        <div><span className="text-slate-400">Manufacturer:</span> <strong className="text-slate-200">{
+                          /huawei|vodafone|k4201/i.test(status.model || "") ? "Huawei Technologies"
+                          : /intel/i.test(status.model || "") ? "Intel"
+                          : /qualcomm|snapdragon/i.test(status.model || "") ? "Qualcomm"
+                          : "Unknown"
+                        }</strong></div>
                         <div><span className="text-slate-400">Model:</span> <strong className="text-slate-200">{status.model}</strong></div>
-                        <div><span className="text-slate-400">Interface:</span> <strong className="text-slate-200">High-Speed USB Serial</strong></div>
-                        <div><span className="text-slate-400">Audio Routing:</span> <strong className="text-slate-200">Direct Digital PCM Channel</strong></div>
+                        <div><span className="text-slate-400">Interface:</span> <strong className="text-slate-200">{status.modem_connected ? 'AT serial port' : (status.mode === 'mbim' || /MBIM/i.test(status.network_type || '') ? 'Mobile Broadband (MBIM)' : 'Not detected')}</strong></div>
+                        <div><span className="text-slate-400">Audio Routing:</span> <strong className="text-slate-200">{status.modem_connected ? 'Modem PCM audio port' : 'Unavailable'}</strong></div>
                         <div><span className="text-slate-400">Network:</span> <strong className="text-slate-200">{status.carrier} ({status.network_type})</strong></div>
-                        <div><span className="text-slate-400">SIM Status:</span> <strong className="text-emerald-400">Present (Ready)</strong></div>
+                        <div><span className="text-slate-400">Network Registration:</span> {
+                          !status.modem_connected ? <strong className="text-slate-400">Unknown (modem not connected)</strong>
+                          : status.network_registered ? <strong className="text-emerald-400">Registered</strong>
+                          : <strong className="text-amber-300">Not registered</strong>
+                        }</div>
                         <div><span className="text-slate-400">Firmware:</span> <strong className="text-slate-200 font-mono">{status.firmware}</strong></div>
                         <div><span className="text-slate-400">IMEI:</span> <strong className="text-slate-200 font-mono">{status.imei}</strong></div>
                       </div>
@@ -2691,22 +2792,18 @@
                       <div>
                         <h4 className="text-xs uppercase font-bold tracking-wider text-slate-400 mb-3">Capabilities Matrix</h4>
                         <div className="space-y-2 text-xs">
-                          <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                            <span className="text-sm">✔</span>
-                            <span className="text-slate-200">Voice Calls (Hardware Verified, Lossless PCM Audio)</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                            <span className="text-sm">✔</span>
-                            <span className="text-slate-200">SMS (SIM storage, GSM 7-bit & UCS-2 auto-encoding)</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                            <span className="text-sm">✔</span>
-                            <span className="text-slate-200">USSD (Session management, 3GPP TS 27.007)</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                            <span className="text-sm">✔</span>
-                            <span className="text-slate-200">SIM Contacts (Phonebook PB, SM storage)</span>
-                          </div>
+                          {[
+                            "Voice Calls (PCM audio over the modem's audio port)",
+                            "SMS (SIM storage, GSM 7-bit & UCS-2 decoding)",
+                            "USSD (Session management, 3GPP TS 27.007)",
+                          ].map((cap) => (
+                            <div key={cap} className={`flex items-center gap-2 font-medium ${status.modem_connected ? "text-emerald-400" : "text-slate-500"}`}>
+                              <span className="text-sm">{status.modem_connected ? "✔" : "✕"}</span>
+                              <span className={status.modem_connected ? "text-slate-200" : "text-slate-500"}>
+                                {cap}{status.modem_connected ? "" : " — unavailable (modem not in serial mode)"}
+                              </span>
+                            </div>
+                          ))}
                           <div className="flex items-center gap-2 text-slate-400 font-medium">
                             <span className="text-sm">ℹ️</span>
                             <span className="text-slate-400">Cellular Data (Standby — Voice & Messaging Priority)</span>
@@ -2755,13 +2852,13 @@
               {/* 7. AUDIO & CALL SETTINGS (Diagnostics) */}
               {/* ------------------------------------------------------------ */}
               {(currentNav === "audio" || currentNav === "settings") && (
-                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn">
+                <div className="flex-1 flex flex-col p-8 overflow-y-auto bg-surface-base animate-fadeIn [&>*]:shrink-0">
                   
                   {/* Header */}
                   <div className="mb-6 flex items-start justify-between">
                     <div>
                       <h2 className="text-xl font-bold text-white tracking-tight">Audio & Call Settings</h2>
-                      <p className="text-xs text-slate-400 mt-1">Configure audio devices, real-time PCM loopback and DSP processing</p>
+                      <p className="text-xs text-slate-400 mt-1">Call audio devices, test tone and live voice-path diagnostics</p>
                     </div>
 
                     <button 
@@ -2777,45 +2874,37 @@
                   <div className="p-6 rounded-3xl bg-surface-card border border-surface-border space-y-6 shadow-xl mb-6">
                     <h3 className="text-sm font-bold text-white border-b border-surface-border pb-3">Call Audio Devices</h3>
 
+                    {/* Call audio always uses the Windows default devices (WinMM WAVE_MAPPER). */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                      {/* Microphone Selector */}
                       <div className="space-y-2">
                         <label className="text-xs text-slate-400 flex items-center gap-1.5 font-medium">
                           <Icon.Mic />
                           <span>Microphone</span>
                         </label>
-                        <select 
-                          value={activeMicDevice}
-                          onChange={(e) => setActiveMicDevice(e.target.value)}
-                          className="w-full bg-surface-panel border border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500 font-mono"
-                        >
-                          <option>Microphone Array (Realtek Audio)</option>
-                          <option>Default Windows Audio Input</option>
-                        </select>
+                        <div className="w-full bg-surface-panel border border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-200">
+                          Windows default recording device
+                        </div>
                       </div>
 
-                      {/* Speaker Selector */}
                       <div className="space-y-2">
                         <label className="text-xs text-slate-400 flex items-center gap-1.5 font-medium">
                           <Icon.Volume />
                           <span>Speaker</span>
                         </label>
-                        <select 
-                          value={activeSpeakerDevice}
-                          onChange={(e) => setActiveSpeakerDevice(e.target.value)}
-                          className="w-full bg-surface-panel border border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-brand-500 font-mono"
-                        >
-                          <option>Speakers (Realtek Audio)</option>
-                          <option>Default Windows Audio Output</option>
-                        </select>
+                        <div className="w-full bg-surface-panel border border-surface-border rounded-xl px-4 py-2.5 text-xs text-slate-200">
+                          Windows default playback device
+                        </div>
                       </div>
                     </div>
+                    <p className="text-[11px] text-slate-500 -mt-2">
+                      To use a headset or different speakers, set it as the default device in Windows Sound settings before the call starts.
+                    </p>
 
-                    {/* Audio Test Live Level Meter */}
+                    {/* Test tone indicator */}
                     <div className="pt-2">
                       <div className="flex items-center justify-between text-xs mb-2">
-                        <span className="text-slate-400 font-medium">Audio Level Monitor:</span>
-                        <span className="font-mono text-emerald-400">{isAudioTesting ? "Testing (Active)" : "Idle"}</span>
+                        <span className="text-slate-400 font-medium">Test tone:</span>
+                        <span className="font-mono text-emerald-400">{isAudioTesting ? "Playing" : "Idle"}</span>
                       </div>
                       <div className="flex items-center gap-1.5 h-4 bg-surface-panel rounded-lg p-1 border border-surface-border">
                         {[...Array(16)].map((_, i) => (
@@ -2843,45 +2932,6 @@
                           className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
                         />
                       </div>
-
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-semibold text-slate-200">Echo cancellation</h4>
-                          <p className="text-[11px] text-slate-500">Hardware acoustic echo suppression for cellular voice</p>
-                        </div>
-                        <input 
-                          type="checkbox" 
-                          checked={dspEchoCancel} 
-                          onChange={(e) => setDspEchoCancel(e.target.checked)}
-                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-semibold text-slate-200">Noise suppression</h4>
-                          <p className="text-[11px] text-slate-500">Background noise filter for microphone input</p>
-                        </div>
-                        <input 
-                          type="checkbox" 
-                          checked={dspNoiseSuppression} 
-                          onChange={(e) => setDspNoiseSuppression(e.target.checked)}
-                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-semibold text-slate-200">Automatic gain control</h4>
-                          <p className="text-[11px] text-slate-500">Normalize caller volume levels dynamically</p>
-                        </div>
-                        <input 
-                          type="checkbox" 
-                          checked={dspGainControl} 
-                          onChange={(e) => setDspGainControl(e.target.checked)}
-                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
-                        />
-                      </div>
                     </div>
                   </div>
 
@@ -2890,8 +2940,8 @@
                     <div className="p-4 rounded-2xl bg-surface-card border border-surface-border">
                       <span className="text-[11px] text-slate-400 font-semibold uppercase">Voice Engine State</span>
                       <div className="mt-2 text-base font-bold text-white flex items-center gap-2">
-                        <span className={`w-2.5 h-2.5 rounded-full ${audioDiag?.com6_connected ? "bg-emerald-400 animate-pulse" : "bg-rose-500"}`}></span>
-                        <span>{audioDiag?.com6_connected ? "Active" : "Ready"}</span>
+                        <span className={`w-2.5 h-2.5 rounded-full ${audioDiag?.com6_connected ? "bg-emerald-400 animate-pulse" : "bg-slate-500"}`}></span>
+                        <span>{audioDiag?.com6_connected ? "Active" : "Idle"}</span>
                       </div>
                       <span className="text-[10px] text-slate-500 font-mono mt-1 block">8000Hz 16-bit Mono</span>
                     </div>
@@ -2936,14 +2986,14 @@
                         </div>
                       </div>
                       <span className="px-3 py-1 rounded-full bg-brand-500/20 text-brand-300 font-mono text-xs border border-brand-500/30">
-                        v1.0.0
+                        v1.1.0
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                       <div className="space-y-1">
                         <span className="text-slate-500 font-semibold uppercase text-[10px]">Architecture</span>
-                        <p className="text-slate-300 font-medium">Electron Desktop Shell + Win32 Python Baseband Bridge</p>
+                        <p className="text-slate-300 font-medium">Tauri (Rust) Desktop Shell + Win32 Python Baseband Bridge</p>
                       </div>
                       <div className="space-y-1">
                         <span className="text-slate-500 font-semibold uppercase text-[10px]">Audio Routing</span>
@@ -3066,6 +3116,24 @@
           {/* MODALS */}
           {/* ============================================================== */}
           
+          {/* Confirmation Dialog */}
+          {confirmDialog && (
+            <div className="fixed inset-0 bg-surface-base/80 backdrop-blur-md z-[70] flex items-center justify-center p-4 animate-fadeIn" onClick={() => closeConfirm(false)}>
+              <div className="w-full max-w-sm rounded-3xl bg-surface-card border border-surface-border p-6 shadow-2xl space-y-5" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 flex-shrink-0">
+                    <Icon.Trash />
+                  </div>
+                  <p className="text-sm text-slate-200 leading-relaxed pt-1.5">{confirmDialog.message}</p>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => closeConfirm(false)} className="px-4 py-2 rounded-xl bg-surface-hover text-slate-300 text-xs hover:bg-surface-panel">Cancel</button>
+                  <button onClick={() => closeConfirm(true)} autoFocus className="px-4 py-2 rounded-xl bg-rose-600 text-white font-semibold text-xs hover:bg-rose-500 shadow-md shadow-rose-600/30">Delete</button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Add Contact Modal */}
           {showAddContact && (
             <div className="fixed inset-0 bg-surface-base/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fadeIn">

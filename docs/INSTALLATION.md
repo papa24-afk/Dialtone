@@ -45,34 +45,41 @@ Dialtone's core backend utilizes the Python standard library and low-level Win32
    ```
 
 4. **Start the application:**
-   Launch Dialtone with npm:
+   The desktop shell is a Tauri (Rust) window, and it embeds the compiled backend, so build the backend once first (see section 3, step 2), then:
    ```bash
-   npm start
+   npm run dev
    ```
-   Electron will launch the application window and automatically initialize the Python background modem bridge on `http://127.0.0.1:8765`.
+   To work on the UI in a normal browser instead, run the backend directly (`npm run backend`) and serve `src/ui` from a local web server. Set `DIALTONE_EXTRA_ORIGINS` to that server's origin (for example `http://127.0.0.1:5500`) so the backend accepts its requests.
 
 ---
 
 ## 3. Building Standalone Distribution
 
-To distribute Dialtone to systems without Python or development tools installed:
+The build produces one portable `dialtone.exe` (the Python backend is embedded inside it) and an NSIS installer.
 
-1. **Install PyInstaller:**
+1. **Install the toolchains:**
+   - Python 3.10+ with `pip install pyserial pyinstaller`.
+   - Rust (https://rustup.rs). Either the default MSVC toolchain (needs Visual Studio Build Tools with the C++ workload), or the GNU toolchain (`stable-x86_64-pc-windows-gnu`) plus MinGW-w64, for example `winget install BrechtSanders.WinLibs.POSIX.UCRT`. With the GNU toolchain, put MinGW's `bin` folder on `PATH` and set `RUSTFLAGS=-C link-self-contained=yes`.
+
+2. **Build everything:**
    ```bash
-   pip install pyinstaller
+   npm install
+   npm run build
    ```
+   `npm run build` first compiles `src/backend/modem_bridge.py` into `src-tauri/binaries/modem_bridge.exe` with PyInstaller, then runs `tauri build`.
 
-2. **Compile the standalone backend binary:**
-   ```bash
-   pyinstaller --noconfirm --onefile --clean \
-     --distpath "src/backend" \
-     --workpath "build/backend" \
-     "src/backend/modem_bridge.py"
-   ```
-   This generates `src/backend/modem_bridge.exe`, a self-contained 64-bit binary containing the Python runtime, SQLite manager, and audio router.
+   If the build fails with "os error 3" or path-length errors, your clone is in a deeply nested folder. Set `CARGO_TARGET_DIR` to a short path such as `C:\dt-target`.
 
-3. **Package with Electron:**
-   When `modem_bridge.exe` is present inside `src/backend`, `main.cjs` automatically detects and launches the standalone binary instead of requiring a system Python executable.
+3. **Output** (under `src-tauri/target/release/`, or your `CARGO_TARGET_DIR`):
+   - `dialtone.exe`: portable, runs without installing anything.
+   - `bundle/nsis/Dialtone_<version>_x64-setup.exe`: per-user installer.
+
+### Where Dialtone keeps its files
+- Contacts, messages and call history: `%APPDATA%\Dialtone\switchboard.db`
+- Backend log: `%APPDATA%\Dialtone\logs\backend.log`
+- Extracted backend: `%LOCALAPPDATA%\com.papa24afk.dialtone\backend\`
+
+The backend listens only on `127.0.0.1:8765` and rejects requests from web pages other than the Dialtone window.
 
 ---
 

@@ -87,7 +87,7 @@ Modern desktop operating systems treat USB cellular modems almost exclusively as
 ```text
 ┌─────────────────────────────────────────────────────────────┐
 │                 Dialtone Desktop Interface                  │
-│       (Electron + React 18 + Tailwind CSS + Lucide Icons)   │
+│       (Tauri/Rust + React 18 + Tailwind CSS + Lucide Icons) │
 └──────────────────────────────┬──────────────────────────────┘
                                │ HTTP REST API / SSE Telemetry
                                │ (Port 8765)
@@ -233,17 +233,15 @@ To maintain strict scientific and technical accuracy, this repository documents 
    ```
 
 3. **Install Python requirements:**
-   Dialtone uses Python 3.10+ standard libraries and `ctypes`. To enable dynamic serial enumeration, install `pyserial`:
    ```bash
-   pip install pyserial
+   pip install pyserial pyinstaller
    ```
 
-4. **Launch Dialtone:**
+4. **Build Dialtone** (needs Rust, see [docs/INSTALLATION.md](docs/INSTALLATION.md)):
    ```bash
-   npm start
+   npm run build
    ```
-
-> For compiling standalone self-contained binaries without requiring a local Python installation, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+   This produces a portable `dialtone.exe` and an installer. Use `npm run dev` to run it in development mode.
 
 ---
 
@@ -297,7 +295,7 @@ All screenshots below represent the physical Dialtone interface:
 Only modems that have voice-capable baseband firmware (like the Huawei K4201, E173, E1750, etc.) support voice calls. Pure data modems (e.g., standard LTE E3372h in HiLink mode) can send SMS and query USSD, but do not expose voice audio endpoints. Check [docs/SUPPORTED_MODEMS.md](docs/SUPPORTED_MODEMS.md).
 
 ### How is Dialtone different from Huawei Mobile Partner?
-Mobile Partner is discontinued, closed-source 32-bit software from over a decade ago that fails on modern Windows 11. Dialtone is a modern, 64-bit open-source application built with Electron and direct Win32 asynchronous serial APIs, with zero legacy bloat.
+Mobile Partner is discontinued, closed-source 32-bit software from over a decade ago that fails on modern Windows 11. Dialtone is a modern, 64-bit open-source application built with Tauri (Rust) and direct Win32 asynchronous serial APIs, with zero legacy bloat.
 
 ### Why does Windows 11 say "Mobile Broadband" and lock the modem?
 Windows 10/11 defaults to loading the `wmbclass.sys` (MBIM) data driver on composite USB modems, hiding the AT and audio COM ports. Dialtone provides instructions and automated CDB switching to expose the serial interfaces. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

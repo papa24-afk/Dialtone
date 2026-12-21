@@ -17,6 +17,7 @@ import ctypes
 from ctypes import wintypes
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs
 import subprocess
 
 try:
@@ -27,7 +28,7 @@ except Exception:
 
 # Local modules
 from database import db, normalize_number
-from audio_router import audio_router, diagnostics
+from audio_router import audio_router, diagnostics, WAVEFORMATEX, WAVEHDR
 
 k32 = ctypes.windll.kernel32
 winmm = ctypes.windll.winmm
@@ -154,16 +155,18 @@ def query_windows_mbn_status():
         res = subprocess.run(["netsh", "mbn", "show", "interfaces"], capture_output=True, text=True, timeout=2)
         out = res.stdout
         if "Model" in out or "Manufacturer" in out:
-            model = "Huawei K4201"
-            carrier = "Telecel Ghana"
-            signal_pct = 70
-            signal_dbm = -69
+            # Only report what netsh actually returns; never invent carrier or signal values.
+            model = "Mobile Broadband Modem"
+            carrier = "Unknown carrier"
+            signal_pct = 0
+            signal_dbm = 0
             for line in out.splitlines():
                 line = line.strip()
                 if line.startswith("Model"):
-                    model = line.split(":", 1)[1].strip()
+                    model = line.split(":", 1)[1].strip() or model
                 elif line.startswith("Provider Name"):
-                    carrier = line.split(":", 1)[1].strip()
+                    # Empty when no SIM / not registered; keep the neutral default then.
+                    carrier = line.split(":", 1)[1].strip() or carrier
                 elif line.startswith("Signal"):
                     sig_str = line.split(":", 1)[1].strip().replace("%", "")
                     try:
@@ -208,6 +211,9 @@ class COMMTIMEOUTS(ctypes.Structure):
 
 class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets a second process bind the same port silently, so two
+    # backends could fight over the modem. Fail loudly instead.
+    allow_reuse_address = False
 
 def decode_ussd_text(raw_text):
     if not raw_text:
@@ -461,7 +467,7 @@ class ModemVoiceBridge:
                             if not getattr(self, "mbim_mode", False):
                                 self.mbim_mode = True
                                 self.carrier_name = mbn["carrier"]
-                                self.model = f"Huawei {mbn['model']}" if not mbn["model"].startswith("Huawei") else mbn["model"]
+                                self.model = mbn["model"]
                                 self.signal_percent = mbn["signal_pct"]
                                 self.signal_dbm = mbn["signal_dbm"]
                                 self.network_type = "Data Mode (MBIM)"
@@ -860,8 +866,13 @@ class ModemVoiceBridge:
             if match:
                 csq = int(match.group(1))
                 self.signal_csq = csq
-                self.signal_percent = min(100, int((csq / 31.0) * 100))
-                self.signal_dbm = -113 + (csq * 2) if csq <= 31 else -51
+                if csq > 31:
+                    # 99 = "not known or not detectable" (3GPP TS 27.007), not full strength.
+                    self.signal_percent = 0
+                    self.signal_dbm = 0
+                else:
+                    self.signal_percent = min(100, int((csq / 31.0) * 100))
+                    self.signal_dbm = -113 + (csq * 2)
                 self.broadcast_event("status_update", self.get_status())
         elif line.startswith("+COPS:"):
             match = re.search(r'\+COPS:\s*\d+,\d+,"([^"]+)"', line)
@@ -1134,21 +1145,97 @@ class ModemVoiceBridge:
 
 bridge = ModemVoiceBridge("COM7", "COM6")
 
+API_PORT = 8765
+
+# Only the Dialtone desktop shell may drive the modem. Without this check any web page
+# open in the user's browser could POST to 127.0.0.1:8765 and dial numbers, send SMS or
+# run raw AT commands.
+#  - "http://tauri.localhost" / "tauri://localhost": the Tauri (Rust) desktop shell
+#  - "null" / "file://": a page opened from disk (legacy Electron shell, local testing)
+#  - no Origin header: non-browser clients such as curl or the shell's health check
+ALLOWED_ORIGINS = {
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "null",
+    "file://",
+}
+# Developers previewing the UI from a local web server can allow extra origins, e.g.
+#   set DIALTONE_EXTRA_ORIGINS=http://127.0.0.1:5500
+ALLOWED_ORIGINS.update(o.strip() for o in os.environ.get("DIALTONE_EXTRA_ORIGINS", "").split(",") if o.strip())
+ALLOWED_HOSTS = {f"127.0.0.1:{API_PORT}", f"localhost:{API_PORT}"}
+
+def parse_query(path):
+    """Returns (path, {key: value}) with proper URL decoding (%2B -> '+', %20 -> ' ')."""
+    path_clean, _, query_str = path.partition("?")
+    params = {k: v[0] for k, v in parse_qs(query_str, keep_blank_values=True).items()}
+    return path_clean, params
+
 class APIHandler(BaseHTTPRequestHandler):
     def _send_cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        self.send_header("Access-Control-Allow-Origin", origin if origin in ALLOWED_ORIGINS else "null")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, DELETE")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Vary", "Origin")
+
+    def _request_allowed(self):
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in ALLOWED_ORIGINS:
+            return False
+        # Blocks DNS-rebinding attacks, where a hostile site resolves its own name to 127.0.0.1.
+        host = self.headers.get("Host")
+        if host is not None and host not in ALLOWED_HOSTS:
+            return False
+        return True
+
+    def _dispatch(self, handler):
+        if not self._request_allowed():
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "error", "error": "Forbidden origin"}')
+            return
+        try:
+            handler()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as e:
+            print(f"[-] API error on {self.command} {self.path}: {e!r}")
+            try:
+                self.send_response(500)
+                self._send_cors()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"status": "error", "error": str(e)}).encode())
+            except Exception:
+                pass
+
+    def log_request(self, code="-", size="-"):
+        # The UI polls /api/status every 2 seconds; logging each request would grow
+        # backend.log without bound. Errors are still logged via log_error.
+        pass
 
     def do_OPTIONS(self):
+        if not self._request_allowed():
+            self.send_response(403)
+            self.end_headers()
+            return
         self.send_response(200)
         self._send_cors()
         self.end_headers()
 
     def do_GET(self):
-        path_clean = self.path.split("?")[0]
-        query_str = self.path.split("?")[1] if "?" in self.path else ""
-        query_params = dict(qp.split("=") for qp in query_str.split("&") if "=" in qp)
+        self._dispatch(self._handle_get)
+
+    def do_POST(self):
+        self._dispatch(self._handle_post)
+
+    def do_DELETE(self):
+        self._dispatch(self._handle_delete)
+
+    def _handle_get(self):
+        path_clean, query_params = parse_query(self.path)
 
         if path_clean == "/api/status":
             self._respond_json(bridge.get_status())
@@ -1202,7 +1289,10 @@ class APIHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
             try:
-                while bridge.running:
+                # Keep the stream open even while no modem is plugged in; otherwise the UI
+                # never receives the "modem_connected" event. The loop ends when the client
+                # disconnects (the write raises).
+                while True:
                     try:
                         msg = q.get(timeout=15.0)
                         self.wfile.write(msg.encode())
@@ -1220,7 +1310,7 @@ class APIHandler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def do_POST(self):
+    def _handle_post(self):
         content_length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
         try:
@@ -1345,10 +1435,8 @@ class APIHandler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
-    def do_DELETE(self):
-        path_clean = self.path.split("?")[0]
-        query_str = self.path.split("?")[1] if "?" in self.path else ""
-        query_params = dict(qp.split("=") for qp in query_str.split("&") if "=" in qp)
+    def _handle_delete(self):
+        path_clean, query_params = parse_query(self.path)
 
         if path_clean == "/api/calls":
             call_id = query_params.get("id")
@@ -1386,17 +1474,56 @@ class APIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
-def run_server(port=8765):
+def _watch_parent_process(parent_pid):
+    """
+    Exits the backend when the desktop shell that launched it is gone (for example after
+    a crash or a forced kill), so the modem COM ports are never left locked by an orphan.
+    """
+    SYNCHRONIZE = 0x00100000
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.WaitForSingleObject.restype = wintypes.DWORD
+    k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    h = k32.OpenProcess(SYNCHRONIZE, False, parent_pid)
+    if not h:
+        print(f"[-] Parent process {parent_pid} not found; parent watchdog disabled.")
+        return
+    k32.WaitForSingleObject(h, 0xFFFFFFFF)  # INFINITE
+    print("[*] Desktop shell exited. Shutting down backend...")
+    try:
+        bridge.close()
+    except Exception:
+        pass
+    os._exit(0)
+
+def run_server(port=API_PORT):
+    # Bind first: if another backend already owns the port, exit before touching the modem.
+    server_address = ("127.0.0.1", port)
+    httpd = None
+    for attempt in range(10):
+        try:
+            httpd = ThreadingHTTPServer(server_address, APIHandler)
+            break
+        except OSError as e:
+            # A previous backend may still be shutting down (e.g. quick app restart).
+            last_error = e
+            time.sleep(0.5)
+    if httpd is None:
+        print(f"[-] Cannot listen on 127.0.0.1:{port} ({last_error}). Is another Dialtone backend running?")
+        sys.exit(2)
+
+    parent_pid = os.environ.get("DIALTONE_PARENT_PID", "")
+    if parent_pid.isdigit():
+        threading.Thread(target=_watch_parent_process, args=(int(parent_pid),), name="Parent-Watchdog", daemon=True).start()
+
     at_p, aud_p = scan_cellular_modem_ports()
     if at_p:
         bridge.open(at_p, aud_p)
     else:
         print("[*] No cellular modem detected on startup. Hardware watchdog scanner armed...")
-    
+
     bridge.start_hardware_watchdog()
 
-    server_address = ("127.0.0.1", port)
-    httpd = ThreadingHTTPServer(server_address, APIHandler)
     print(f"[+] Dialtone Backend listening on http://127.0.0.1:{port}")
     try:
         httpd.serve_forever()

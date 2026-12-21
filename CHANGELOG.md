@@ -5,6 +5,28 @@ All notable changes to the Dialtone project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-21
+
+### Changed
+- **Desktop shell rewritten in Rust (Tauri 2)**, replacing Electron. The release is one portable `dialtone.exe` (about 14 MB) with the Python backend embedded, plus a per-user NSIS installer. Only one instance runs at a time.
+- The backend is stopped when the window closes, and it exits by itself if the shell is killed.
+- User data moved to `%APPDATA%\Dialtone` (an existing `switchboard.db` next to the source is copied over once). Logs go to `%APPDATA%\Dialtone\logs\backend.log`.
+- **UI restyle**: neutral dark palette with one accent colour, no gradients, glows or blur, a 12px minimum text size, and a cleaner, responsive Home layout.
+
+### Removed
+- Fake data and dead controls in the UI: the hard-coded carrier, signal, IMEI and badge counts, and the Record, Add Call and Bluetooth buttons. Also removed: fake audio device lists and DSP toggles, fake window buttons and the promo card.
+
+### Fixed
+- The backend now rejects requests from other websites and DNS-rebinding hosts (Origin/Host allowlist).
+- Query strings are now URL-decoded properly (searching for `+233…` works).
+- Handler errors return JSON 500 instead of dropping the connection.
+- `/api/audio/test` crashed with a NameError.
+- The live event stream closed when no modem was attached.
+- The UI listened for an SMS event name the backend never sends, so new SMS did not appear until refresh.
+- Errors from calls, SMS and contact saves were silent; they now show a message.
+- Destructive actions use an in-app confirm dialog.
+- A missing-signal reading (CSQ 99) showed as full signal.
+
 ## [1.0.0] - 2026-11-07
 
 ### Added

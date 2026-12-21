@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Dialtone",
+  "version": "1.1.0",
+  "identifier": "com.papa24afk.dialtone",
+  "build": {
+    "frontendDist": "../src/ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Dialtone - Cellular Communication",
+        "width": 1220,
+        "height": 800,
+        "minWidth": 980,
+        "minHeight": 650,
+        "center": true,
+        "backgroundColor": "#090a10"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "papa24-afk",
+    "copyright": "Copyright (c) papa24-afk. MIT License.",
+    "shortDescription": "Calls, SMS and USSD for USB cellular modems",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}
