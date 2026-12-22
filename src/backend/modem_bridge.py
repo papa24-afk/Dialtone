@@ -319,6 +319,8 @@ VENDOR_PROFILES = {
                  "AT^CVOICE=0,8000,16,20", "AT^DDSETEX=2"],
         "voice_on": ["AT^CVOICE=0", "AT^DDSETEX=2"], "voice_off": [],
         "voice_verified": True,
+        # Restarts the stick. With Dialtone gone, Windows then puts it back in internet mode.
+        "reboot": ["AT^RESET"],
     },
     "quectel": {
         "name": "Quectel", "vids": ("2C7C",),
@@ -577,6 +579,23 @@ class ModemVoiceBridge:
         self._init_modem()
         return True
 
+    def release_to_internet(self):
+        """
+        Called when Dialtone quits. Restarts a Huawei stick so Windows switches it back to
+        internet (Mobile Broadband) mode; other brands are just disconnected.
+        """
+        self.shutting_down = True  # stops the switcher from flipping it back to voice mode
+        reboot = self.profile.get("reboot") if self.modem_connected else None
+        if reboot:
+            try:
+                self.stop_voice_audio()
+                print("[*] Restarting modem so it returns to internet mode...")
+                for cmd in reboot:
+                    self.send_at(cmd, wait_time=0.5)
+            except Exception as e:
+                print(f"[-] Modem restart failed: {e!r}")
+        self.close()
+
     def close(self):
         print(f"[*] Disconnecting modem {self.at_port}...")
         self.running = False
@@ -608,7 +627,7 @@ class ModemVoiceBridge:
         last_switch = 0
         while True:
             try:
-                if not self.modem_connected:
+                if not self.modem_connected and not getattr(self, "shutting_down", False):
                     letter, name = find_cdfs_drive()
                     now = time.time()
                     if letter and (now - last_switch > 12):
@@ -1632,7 +1651,18 @@ class APIHandler(BaseHTTPRequestHandler):
         except Exception:
             data = {}
 
-        if self.path == "/api/dial":
+        if self.path == "/api/shutdown":
+            # Sent by the desktop shell when Dialtone quits: hand the modem back to
+            # Windows in internet mode, then exit.
+            self._respond_json({"status": "ok"})
+            def _finish():
+                try:
+                    bridge.release_to_internet()
+                finally:
+                    os._exit(0)
+            threading.Thread(target=_finish, name="Shutdown", daemon=True).start()
+
+        elif self.path == "/api/dial":
             number = data.get("number", "").strip()
             res = bridge.dial(number)
             self._respond_json(res)
@@ -1805,7 +1835,7 @@ def _watch_parent_process(parent_pid):
     k32.WaitForSingleObject(h, 0xFFFFFFFF)  # INFINITE
     print("[*] Desktop shell exited. Shutting down backend...")
     try:
-        bridge.close()
+        bridge.release_to_internet()
     except Exception:
         pass
     os._exit(0)

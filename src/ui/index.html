@@ -1501,6 +1501,7 @@
                           <li>Keep Dialtone open.</li>
                           <li>Unplug the USB modem, wait 5 seconds, and plug it back in.</li>
                           <li>Wait about 20 seconds. Dialtone switches it automatically and this message disappears.</li>
+                          <li>When you quit Dialtone, the modem goes back to internet mode by itself.</li>
                         </ol>
                         <p className="text-slate-400 leading-relaxed">
                           Still here after a minute? Try a different USB port. Modems built into laptops usually can't make calls.
@@ -2925,7 +2926,7 @@
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                       {[
                         { q: "Dialtone says \"No modem plugged in\"", a: "Plug the USB modem in and wait about 20 seconds. If nothing changes, try another USB port and make sure the SIM card is inserted." },
-                        { q: "It says \"Internet only\"", a: "The modem is in internet mode. Keep Dialtone open, unplug the modem, wait 5 seconds and plug it back in. Dialtone switches it to voice mode by itself." },
+                        { q: "It says \"Internet only\"", a: "The modem is in internet mode. Keep Dialtone open, unplug the modem, wait 5 seconds and plug it back in. Dialtone switches it to voice mode by itself, and back to internet mode when you quit." },
                         { q: "Calls connect but there is no sound", a: "Dialtone uses your Windows default speaker and microphone. Pick them in Windows Sound settings, then press Test Audio on the Audio page. Headphones help stop echo." },
                         { q: "Balance check (*124#) fails", a: "Wait until the status shows \"Ready for calls & SMS\", then try again. Some codes only work on your own network." },
                       ].map((item) => (

@@ -128,10 +128,50 @@ fn start_backend(app: &tauri::AppHandle) -> Result<Child, String> {
 /// Stops the backend. A PyInstaller one-file exe runs as a launcher plus a child
 /// process, so the whole process tree is killed. (The backend also watches our PID
 /// and exits by itself if Dialtone is closed abruptly.)
+/// Asks the backend to shut down cleanly: it restarts a Huawei stick so Windows puts
+/// it back in internet mode, then exits. Returns false if the request could not be sent.
+fn request_clean_shutdown() -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], BACKEND_PORT));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let req = format!(
+        "POST /api/shutdown HTTP/1.1\r\nHost: 127.0.0.1:{BACKEND_PORT}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    matches!(stream.read(&mut buf), Ok(n) if n > 0)
+}
+
 fn stop_backend(app: &tauri::AppHandle) {
     let state = app.state::<BackendProcess>();
     let child = state.0.lock().ok().and_then(|mut guard| guard.take());
     if let Some(mut child) = child {
+        // Give the backend up to 4 s to restart the modem and exit by itself.
+        let log_dir = data_dir(app).join("logs");
+        let sent = request_clean_shutdown();
+        append_log(&log_dir, &format!("Clean shutdown request sent: {sent}"));
+        if sent {
+            for _ in 0..40 {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        append_log(&log_dir, "Backend exited cleanly.");
+                        return;
+                    }
+                    Err(e) => {
+                        append_log(&log_dir, &format!("try_wait failed: {e}"));
+                        break;
+                    }
+                    Ok(None) => {}
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            append_log(&log_dir, "Backend still running after 4 s; stopping it.");
+        }
         let pid = child.id().to_string();
         let killed = Command::new("taskkill")
             .args(["/PID", &pid, "/T", "/F"])

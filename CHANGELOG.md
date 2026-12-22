@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Plain-language UI**: "USSD" is now "Balance & Codes"; signal shows as Excellent/Good/Fair/Weak; "MBIM / data mode" is "Internet only"; technical details (ports, IMEI, dBm, audio rates) are tucked under "Technical details (for support)"; error messages say what to do next.
 - Step-by-step guide to switch a USB modem to voice mode, a separate message when only a built-in laptop modem is found, a "Having trouble?" help section on the Devices page, and a hint on the dialer when no modem is ready.
 - Message and conversation times show "Yesterday", a weekday or a date for older texts instead of only the time.
+- **Quitting Dialtone hands a Huawei stick back to Windows in internet mode** (the stick is restarted on exit), so mobile data works again without replugging.
 - Calls: recent calls show the outcome (missed, declined, cancelled or duration) with call-back and message buttons.
 
 ### Fixed
