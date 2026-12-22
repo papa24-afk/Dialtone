@@ -1,14 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Dialtone application icon (source for src-tauri/icons via `npx tauri icon`) -->
-  <defs>
-    <linearGradient id="brandGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#a855f7" />
-      <stop offset="50%" stop-color="#7c3aed" />
-      <stop offset="100%" stop-color="#4f46e5" />
-    </linearGradient>
-  </defs>
-  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#brandGrad)" />
-  <path d="M 293 613 C 347 373 453 373 507 613 S 667 613 731 373" fill="none" stroke="#ffffff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="293" cy="613" r="40" fill="#ffffff" />
-  <circle cx="731" cy="373" r="40" fill="#ffffff" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Dialtone app icon: flat accent square, a source dot and two signal arcs. -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#7663e8"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-width="40">
+    <path d="M236 196a84 84 0 0 1 0 120"/>
+    <path d="M292 140a164 164 0 0 1 0 232"/>
+  </g>
+  <circle cx="178" cy="256" r="38" fill="#ffffff"/>
 </svg>

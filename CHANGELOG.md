@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User data moved to `%APPDATA%\Dialtone` (an existing `switchboard.db` next to the source is copied over once). Logs go to `%APPDATA%\Dialtone\logs\backend.log`.
 - **UI restyle**: neutral dark palette with one accent colour, no gradients, glows or blur, a 12px minimum text size, and a cleaner, responsive Home layout.
 
+- **Other USB modem brands**:
+  - Detection, identity, network type and registration now work for Huawei, Quectel, SIMCom, ZTE, Sierra Wireless, Telit, Fibocom and Qualcomm-based modems, using standard `ATI`, `AT+CGSN`, `+COPS` and `+CREG` replies.
+  - SMS and USSD use standard 3GPP commands on every brand.
+  - PC call audio uses each vendor's own commands: Huawei `^CVOICE`/`^DDSETEX` (tested), Quectel `+QPCMV` and SIMCom `+CPCMREG` (untested).
+  - On other brands calls still connect, and the app says that PC audio isn't available for them yet.
+- New flat app logo and icons.
+
 ### Removed
 - Fake data and dead controls in the UI: the hard-coded carrier, signal, IMEI and badge counts, and the Record, Add Call and Bluetooth buttons. Also removed: fake audio device lists and DSP toggles, fake window buttons and the promo card.
 
@@ -26,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Errors from calls, SMS and contact saves were silent; they now show a message.
 - Destructive actions use an in-app confirm dialog.
 - A missing-signal reading (CSQ 99) showed as full signal.
+- **Modem detection flickering on and off**:
+  - `netsh mbn` takes 2-5 s on PCs with two WWAN modems but had a 2 s timeout, so most checks failed. The timeout is now 15 s, a slow answer keeps the last known state, and it takes 3 clean "no modem" answers to drop the modem.
+  - With two modems (for example a built-in Intel WWAN plus a USB stick), the fields of both were mixed together. Now the plugged-in modem with service is chosen.
+  - Carrier and signal in data-only mode were read once and never refreshed.
+- The port scan no longer sends `AT` to every COM port (Intel AMT, built-in WWAN, Bluetooth, Arduino...) every 1.5 s, and no longer treats any reply containing "0" as a modem.
+- The Huawei auto-switcher no longer sends mode-switch and eject commands to any CD/DVD drive or mounted ISO. Only drives labelled as a Huawei/Vodafone modem get them.
+- The connected modem was always reported as "Huawei K4201, 3G (HSPA+), registered". The real model, IMEI, firmware, network type and registration are now read from the modem.
 
 ## [1.0.0] - 2026-11-07
 

@@ -123,73 +123,95 @@ def send_scsi_cdb(target_dev, cdb_bytes):
     return bool(ok or err in (121, 1117))
 
 def find_cdfs_drive():
-    # 1. Check direct CdRom device handles
-    for cr in [r"\\.\CdRom0", r"\\.\CdRom1"]:
-        h = k32.CreateFileW(cr, 0x80000000, 3, None, 3, 0, None)
-        if is_valid_handle(h):
-            k32.CloseHandle(h)
-            return cr, "CdRom Device"
-
-    # 2. Check drive letters
+    """
+    Finds the virtual CD-ROM a Huawei/Vodafone stick shows in storage mode.
+    Only CD-ROM drives whose volume label identifies the modem qualify: a real DVD
+    drive or a mounted ISO must never receive mode-switch / eject commands.
+    """
     for letter in "DEFGHIJKLMNOPQRSTUVWXYZ":
         root = f"{letter}:\\"
-        dt = k32.GetDriveTypeW(root)
-        if dt == 5:  # DRIVE_CDROM
-            return letter, "Huawei Virtual CD-ROM"
-            
-        if os.path.exists(root):
-            try:
-                vol_buf = ctypes.create_unicode_buffer(261)
-                fs_buf = ctypes.create_unicode_buffer(261)
-                k32.GetVolumeInformationW(root, vol_buf, 261, None, None, None, fs_buf, 261)
-                vol_name = vol_buf.value
-                fs_name = fs_buf.value
-                if "Vodafone" in vol_name or "CDFS" in fs_name or "Mobile" in vol_name or "HUAWEI" in vol_name.upper():
-                    return letter, vol_name or "Huawei CD-ROM"
-            except Exception:
-                pass
+        if k32.GetDriveTypeW(root) != 5:  # DRIVE_CDROM only
+            continue
+        try:
+            vol_buf = ctypes.create_unicode_buffer(261)
+            fs_buf = ctypes.create_unicode_buffer(261)
+            k32.GetVolumeInformationW(root, vol_buf, 261, None, None, None, fs_buf, 261)
+            vol_name = vol_buf.value
+            label = vol_name.upper()
+            if any(tag in label for tag in ("HUAWEI", "VODAFONE", "MOBILE PARTNER", "MOBILE BROADBAND", "MOBILE CONNECT", "K4201")):
+                return letter, vol_name
+        except Exception:
+            pass
     return None, None
 
-def query_windows_mbn_status():
+MBN_QUERY_FAILED = object()  # netsh timed out / could not run: "unknown", not "absent"
+
+def _parse_mbn_interfaces(out):
+    """Splits `netsh mbn show interfaces` output into one dict per interface."""
+    blocks, cur = [], None
+    for raw in out.splitlines():
+        line = raw.strip()
+        if ":" not in line:
+            continue
+        key, val = (s.strip() for s in line.split(":", 1))
+        if key == "Name":
+            cur = {}
+            blocks.append(cur)
+        if cur is not None:
+            cur[key] = val
+    return blocks
+
+def _mbn_score(iface):
+    """Prefers the modem the user actually plugged in and that has service."""
+    score = 0
+    if iface.get("Provider Name"):
+        score += 4
+    if "removable" in iface.get("Device type", "").lower():
+        score += 2
     try:
-        res = subprocess.run(["netsh", "mbn", "show", "interfaces"], capture_output=True, text=True, timeout=2)
-        out = res.stdout
-        if "Model" in out or "Manufacturer" in out:
-            # Only report what netsh actually returns; never invent carrier or signal values.
-            model = "Mobile Broadband Modem"
-            carrier = "Unknown carrier"
-            signal_pct = 0
-            signal_dbm = 0
-            for line in out.splitlines():
-                line = line.strip()
-                if line.startswith("Model"):
-                    model = line.split(":", 1)[1].strip() or model
-                elif line.startswith("Provider Name"):
-                    # Empty when no SIM / not registered; keep the neutral default then.
-                    carrier = line.split(":", 1)[1].strip() or carrier
-                elif line.startswith("Signal"):
-                    sig_str = line.split(":", 1)[1].strip().replace("%", "")
-                    try:
-                        signal_pct = int(sig_str)
-                    except Exception:
-                        pass
-                elif "RSSI" in line and "(" in line:
-                    try:
-                        dbm_part = line.split("(")[1].split("dBm")[0].strip()
-                        signal_dbm = int(dbm_part)
-                    except Exception:
-                        pass
-            return {
-                "present": True,
-                "model": model,
-                "carrier": carrier,
-                "signal_pct": signal_pct,
-                "signal_dbm": signal_dbm,
-                "state": "Connected (Data Mode)"
-            }
-    except Exception:
+        score += int(iface.get("Signal", "0").replace("%", "")) / 100.0
+    except ValueError:
         pass
-    return None
+    return score
+
+def query_windows_mbn_status():
+    """
+    Returns a dict for the best Mobile Broadband (MBIM) modem, None when Windows
+    reports none, or MBN_QUERY_FAILED when netsh could not answer in time.
+    netsh is slow (3-5 s on machines with two WWAN modems), so the timeout is generous.
+    """
+    try:
+        res = subprocess.run(
+            ["netsh", "mbn", "show", "interfaces"],
+            capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception:
+        return MBN_QUERY_FAILED
+    ifaces = [b for b in _parse_mbn_interfaces(res.stdout) if b.get("Model") or b.get("Manufacturer")]
+    if not ifaces:
+        return None
+    best = max(ifaces, key=_mbn_score)
+    # Only report what netsh actually returns; never invent carrier or signal values.
+    signal_pct, signal_dbm = 0, 0
+    try:
+        signal_pct = int(best.get("Signal", "0").replace("%", ""))
+    except ValueError:
+        pass
+    rssi = best.get("RSSI / RSCP", "")
+    if "(" in rssi:
+        try:
+            signal_dbm = int(rssi.split("(")[1].split("dBm")[0].strip())
+        except ValueError:
+            pass
+    return {
+        "present": True,
+        "model": best.get("Model") or "Mobile Broadband Modem",
+        "carrier": best.get("Provider Name") or "Unknown carrier",
+        "signal_pct": signal_pct,
+        "signal_dbm": signal_dbm,
+        "state": "Connected (Data Mode)",
+    }
 
 WAVE_FORMAT_PCM = 1
 
@@ -238,6 +260,96 @@ def decode_sms_text(raw_text):
             pass
     return raw_text.strip()
 
+# Per-vendor knowledge for USB modems with an AT command port.
+#   vids:           USB vendor IDs
+#   at_keywords:    substrings of the Windows driver description of the AT port
+#   audio_keywords: substrings of the description of the PCM voice port (if the vendor has one)
+#   init:           vendor-specific setup sent after the standard 3GPP init
+#   voice_on/off:   commands that route call audio as 8 kHz 16-bit mono PCM over audio_port
+#   voice_verified: True only where call audio was tested on real hardware
+# SMS (AT+CMGF/CMGS/CMGL/CNMI) and USSD (AT+CUSD) are standard 3GPP TS 27.005/27.007
+# commands, so they work the same on every vendor.
+VENDOR_PROFILES = {
+    "huawei": {
+        "name": "Huawei", "vids": ("12D1",),
+        "at_keywords": ("modem",), "audio_keywords": ("pc ui", "application", "audio"),
+        # ^SETPORT stores the composite (voice + serial) layout in the stick's NVRAM.
+        "init": ['AT^SETPORT="A1,A2;1,2,3"', 'AT^SETPORT="FF;1,2,3"', "AT^CVOICE=0,8000,16,20", "AT^DDSETEX=2"],
+        "voice_on": ["AT^CVOICE=0", "AT^DDSETEX=2"], "voice_off": [],
+        "voice_verified": True,
+    },
+    "quectel": {
+        "name": "Quectel", "vids": ("2C7C",),
+        "at_keywords": ("at port",), "audio_keywords": ("nmea",),
+        # UC20/EC20/EC25: AT+QPCMV=1,0 streams 8 kHz 16-bit PCM over the USB NMEA port.
+        "init": [], "voice_on": ["AT+QPCMV=1,0"], "voice_off": ["AT+QPCMV=0"],
+        "voice_verified": False,
+    },
+    "simcom": {
+        "name": "SIMCom", "vids": ("1E0E",),
+        "at_keywords": ("at port",), "audio_keywords": ("audio",),
+        # SIM7500/SIM7600: AT+CPCMREG=1 streams 8 kHz 16-bit PCM over the USB audio port.
+        "init": [], "voice_on": ["AT+CPCMREG=1"], "voice_off": ["AT+CPCMREG=0"],
+        "voice_verified": False,
+    },
+    "zte": {
+        "name": "ZTE", "vids": ("19D2",),
+        "at_keywords": ("modem", "at "), "audio_keywords": (),
+        "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+    },
+    "sierra": {
+        "name": "Sierra Wireless", "vids": ("1199",),
+        "at_keywords": ("modem", "at "), "audio_keywords": (),
+        "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+    },
+    "telit": {
+        "name": "Telit", "vids": ("1BC7",),
+        "at_keywords": ("modem", "at "), "audio_keywords": (),
+        "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+    },
+    "fibocom": {
+        "name": "Fibocom", "vids": ("2CB7",),
+        "at_keywords": ("modem", "at "), "audio_keywords": (),
+        "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+    },
+    "qualcomm": {
+        "name": "Qualcomm-based", "vids": ("05C6",),
+        "at_keywords": ("modem", "at "), "audio_keywords": (),
+        "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+    },
+}
+
+GENERIC_PROFILE = {
+    "name": "Generic", "vids": (), "at_keywords": (), "audio_keywords": (),
+    "init": [], "voice_on": [], "voice_off": [], "voice_verified": False,
+}
+
+LAST_SCAN_VENDOR = None  # vendor key of the modem found by the last scan
+
+# <AcT> values in +COPS replies (3GPP TS 27.007).
+ACT_NAMES = {0: "2G (GSM)", 1: "2G (GSM)", 3: "2G (EDGE)", 2: "3G (UMTS)", 4: "3G (HSDPA)",
+             5: "3G (HSUPA)", 6: "3G (HSPA+)", 7: "4G (LTE)", 13: "5G (NR)"}
+
+def vendor_from_hwid(text):
+    """Maps a port's description + hardware ID to a VENDOR_PROFILES key, or None."""
+    up = (text or "").upper()
+    for key, prof in VENDOR_PROFILES.items():
+        for vid in prof["vids"]:
+            if f"VID_{vid}" in up or f"VID:PID={vid}" in up:
+                return key
+    if "HUAWEI" in up:
+        return "huawei"
+    return None
+
+def vendor_from_manufacturer(text):
+    low = (text or "").lower()
+    for key, words in (("huawei", ("huawei",)), ("quectel", ("quectel",)), ("simcom", ("simcom", "sim tech", "simtech")),
+                       ("zte", ("zte",)), ("sierra", ("sierra",)), ("telit", ("telit",)),
+                       ("fibocom", ("fibocom",)), ("qualcomm", ("qualcomm",))):
+        if any(w in low for w in words):
+            return key
+    return None
+
 def scan_cellular_modem_ports():
     """
     Dynamically scans Windows serial ports to identify:
@@ -253,57 +365,76 @@ def scan_cellular_modem_ports():
     at_port = None
     audio_port = None
 
+    global LAST_SCAN_VENDOR
+    LAST_SCAN_VENDOR = None
+
     if ports:
-        # Step 1: Detect Huawei hardware IDs (12D1) or descriptions
-        huawei_ports = []
+        # Group COM ports by modem vendor (USB VID). Unrelated serial devices (Intel AMT
+        # serial-over-LAN, the built-in data-only Intel XMM WWAN, Bluetooth, Arduinos...)
+        # are never touched: writing "AT" to them every 1.5 s could make Dialtone
+        # "connect" to the wrong device and then drop again.
+        by_vendor = {}
         for p in ports:
-            ident = f"{p.description} {p.hwid} {p.device}".lower()
-            if "12d1" in ident or "huawei" in ident:
-                huawei_ports.append(p)
+            vendor = vendor_from_hwid(f"{p.description} {p.hwid}")
+            if vendor:
+                by_vendor.setdefault(vendor, []).append(p)
 
-        if huawei_ports:
-            for p in huawei_ports:
-                desc = p.description.lower()
-                if "modem" in desc and not at_port:
-                    at_port = p.device
-                elif ("pc ui" in desc or "application" in desc or "audio" in desc) and not audio_port:
-                    audio_port = p.device
-            for p in huawei_ports:
-                if not at_port and p.device != audio_port:
-                    at_port = p.device
-                elif not audio_port and p.device != at_port:
-                    audio_port = p.device
+        for vendor, vports in by_vendor.items():
+            profile = VENDOR_PROFILES[vendor]
+            at_p = audio_p = None
+            # 1. Pick ports by their driver description (e.g. "Quectel USB AT Port").
+            for p in vports:
+                desc = (p.description or "").lower()
+                if not at_p and any(k in desc for k in profile["at_keywords"]):
+                    at_p = p.device
+                elif not audio_p and any(k in desc for k in profile["audio_keywords"]):
+                    audio_p = p.device
+            # 2. Otherwise probe this vendor's ports for one that answers "OK".
+            if not at_p:
+                for p in vports:
+                    if p.device != audio_p and _port_answers_at(p.device):
+                        at_p = p.device
+                        break
+            # 3. Huawei sticks only expose AT + PCM ports in voice mode; the spare one is audio.
+            if at_p and not audio_p and vendor == "huawei":
+                audio_p = next((p.device for p in vports if p.device != at_p), None)
+            if at_p:
+                at_port, audio_port = at_p, audio_p
+                LAST_SCAN_VENDOR = vendor
+                break
 
-        # Step 2: Probe available COM ports if Huawei not specifically matched by name
-        if not at_port:
-            for p in ports:
-                try:
-                    h = k32.CreateFileW(f"\\\\.\\{p.device}", 0xC0000000, 0, None, 3, 0, None)
-                    if is_valid_handle(h):
-                        to = COMMTIMEOUTS(100, 0, 100, 0, 100)
-                        k32.SetCommTimeouts(h, ctypes.byref(to))
-                        written = wintypes.DWORD(0)
-                        k32.WriteFile(h, b"AT\r\n", 4, ctypes.byref(written), None)
-                        time.sleep(0.12)
-                        buf = ctypes.create_string_buffer(128)
-                        rb = wintypes.DWORD(0)
-                        k32.ReadFile(h, buf, 127, ctypes.byref(rb), None)
-                        k32.CloseHandle(h)
-                        if b"OK" in buf.value or b"0" in buf.value:
-                            at_port = p.device
-                            break
-                except Exception:
-                    continue
-
-    # Fallback probe for COM7 / COM6
-    if not at_port:
+    # Legacy fallback for COM7 / COM6, only when pyserial could not list ports at all.
+    if not at_port and not ports:
         h = k32.CreateFileW("\\\\.\\COM7", 0xC0000000, 0, None, 3, 0, None)
         if is_valid_handle(h):
             k32.CloseHandle(h)
             at_port = "COM7"
             audio_port = "COM6"
+            LAST_SCAN_VENDOR = "huawei"
 
     return at_port, audio_port
+
+
+def _port_answers_at(device):
+    """Sends a bare AT to a COM port and reports whether it answered OK."""
+    try:
+        h = k32.CreateFileW(f"\\\\.\\{device}", 0xC0000000, 0, None, 3, 0, None)
+        if not is_valid_handle(h):
+            return False
+        try:
+            to = COMMTIMEOUTS(100, 0, 100, 0, 100)
+            k32.SetCommTimeouts(h, ctypes.byref(to))
+            written = wintypes.DWORD(0)
+            k32.WriteFile(h, b"AT\r\n", 4, ctypes.byref(written), None)
+            time.sleep(0.15)
+            buf = ctypes.create_string_buffer(256)
+            rb = wintypes.DWORD(0)
+            k32.ReadFile(h, buf, 255, ctypes.byref(rb), None)
+            return b"OK" in buf.raw[:rb.value]
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return False
 
 class ModemVoiceBridge:
     def __init__(self, at_port="COM7", audio_port="COM6"):
@@ -339,6 +470,8 @@ class ModemVoiceBridge:
         self.model = "Searching for Modem..."
         self.imei = "N/A"
         self.firmware = "N/A"
+        self.vendor = None          # VENDOR_PROFILES key of the connected modem
+        self.manufacturer = None
         
         # Subscribers for SSE
         self.subscribers = []
@@ -354,12 +487,17 @@ class ModemVoiceBridge:
         self.sms_result_event = threading.Event()
         self.sms_result_text = ""
 
-    def open(self, at_port=None, audio_port=None):
+    @property
+    def profile(self):
+        return VENDOR_PROFILES.get(self.vendor or "", GENERIC_PROFILE)
+
+    def open(self, at_port=None, audio_port=None, vendor=None):
+        self.vendor = vendor or LAST_SCAN_VENDOR or self.vendor
         if at_port:
             self.at_port = at_port
-        if audio_port:
-            self.audio_port = audio_port
-            self.audio_router.audio_port = audio_port
+        # Always take the scanned audio port, including "none" for modems without one.
+        self.audio_port = audio_port
+        self.audio_router.audio_port = audio_port
 
         print(f"[*] Opening AT command port {self.at_port} (Audio: {self.audio_port})...")
         with self.serial_lock:
@@ -449,6 +587,7 @@ class ModemVoiceBridge:
 
     def _hardware_watchdog_loop(self):
         consecutive_errors = 0
+        mbn_misses = 0
         while True:
             try:
                 if not self.modem_connected:
@@ -463,20 +602,32 @@ class ModemVoiceBridge:
                             self.broadcast_event("status_update", self.get_status())
                     else:
                         mbn = query_windows_mbn_status()
-                        if mbn:
-                            if not getattr(self, "mbim_mode", False):
+                        if mbn is MBN_QUERY_FAILED:
+                            pass  # netsh too slow / busy: keep the last known state instead of flickering
+                        elif mbn:
+                            mbn_misses = 0
+                            was_mbim = getattr(self, "mbim_mode", False)
+                            new_vals = (mbn["carrier"], mbn["model"], mbn["signal_pct"], mbn["signal_dbm"])
+                            old_vals = (self.carrier_name, self.model, self.signal_percent, self.signal_dbm)
+                            if not was_mbim or new_vals != old_vals:
+                                if not was_mbim:
+                                    print(f"[*] {mbn['model']} found in Mobile Broadband (data-only) mode "
+                                          f"({mbn['carrier']}, {mbn['signal_pct']}%).")
                                 self.mbim_mode = True
-                                self.carrier_name = mbn["carrier"]
-                                self.model = mbn["model"]
-                                self.signal_percent = mbn["signal_pct"]
-                                self.signal_dbm = mbn["signal_dbm"]
+                                self.carrier_name, self.model, self.signal_percent, self.signal_dbm = new_vals
                                 self.network_type = "Data Mode (MBIM)"
                                 self.broadcast_event("status_update", self.get_status())
                         else:
-                            if getattr(self, "mbim_mode", False):
+                            # Require several clean "no modem" answers before giving up, so one
+                            # odd netsh reply never makes the UI drop to "Searching".
+                            mbn_misses += 1
+                            if getattr(self, "mbim_mode", False) and mbn_misses >= 3:
+                                print("[-] Mobile Broadband modem no longer reported by Windows.")
                                 self.mbim_mode = False
                                 self.carrier_name = "Searching for Modem..."
                                 self.model = "Searching for Modem..."
+                                self.signal_percent = 0
+                                self.signal_dbm = 0
                                 self.network_type = "Offline"
                                 self.broadcast_event("status_update", self.get_status())
                 else:
@@ -515,14 +666,23 @@ class ModemVoiceBridge:
             time.sleep(wait_time)
 
     def _init_modem(self):
-        print("[*] Configuring modem for Voice, SMS & USSD...")
-        self.model = "Huawei K4201"
-        self.network_type = "3G (HSPA+)"
-        self.network_registered = True
+        prof = self.profile
+        print(f"[*] Configuring {prof['name']} modem for Voice, SMS & USSD...")
+        # Real values arrive from ATI / AT+CGSN / AT+COPS? / AT+CREG? replies below.
+        self.model = f"{prof['name']} modem" if self.vendor else "Cellular modem"
+        self.manufacturer = prof["name"] if self.vendor else None
+        self.imei = "N/A"
+        self.firmware = "N/A"
+        self.network_type = "Searching..."
+        self.network_registered = False
         self.send_at("ATE0")               # Echo off
         self.send_at("AT+CMEE=2")          # Verbose errors
-        self.send_at('AT^SETPORT="A1,A2;1,2,3"') # Lock into Serial Voice Mode permanently in NVRAM
-        self.send_at('AT^SETPORT="FF;1,2,3"')    # Fallback permanent NVRAM configuration
+        self._ident_until = time.time() + 5
+        self.send_at("ATI", wait_time=0.3) # Manufacturer / Model / Revision / IMEI (labelled lines)
+        self.send_at("AT+CGSN", wait_time=0.2)  # IMEI (bare 15-digit line) for modems whose ATI omits it
+        self.send_at("AT+COPS=3,0")        # Report operator as a long alphanumeric name
+        for cmd in prof["init"]:           # Vendor-specific setup (e.g. Huawei voice port layout)
+            self.send_at(cmd)
         self.send_at("AT+CLIP=1")          # Enable Caller ID
         self.send_at("AT+CRC=1")           # Extended cellular ring reporting
         self.send_at("AT+CMGF=1")          # SMS Text Mode
@@ -531,11 +691,10 @@ class ModemVoiceBridge:
         self.send_at("AT+CNMI=2,1,0,0,0")  # Enable new SMS URC indications (+CMTI)
         self.send_at("AT+CUSD=1")          # Enable USSD unsolicited notifications (+CUSD)
         self.send_at("AT+CREG=1")          # Enable network registration URCs
-        self.send_at("AT^CVOICE=0,8000,16,20") # Enable Voice audio capability
-        self.send_at("AT^DDSETEX=2")       # Arm DSP audio routing to secondary interface (COM6)
-        self.send_at("AT+CLVL=5")          # Maximum speaker output level
+        self.send_at("AT+CLVL=5")          # Speaker output level
         self.send_at("AT+CSQ")             # Initial signal strength
-        self.send_at("AT+COPS?")           # Operator query
+        self.send_at("AT+CREG?")           # Initial registration state
+        self.send_at("AT+COPS?")           # Operator + radio technology
         
         # Sync any unread SMS stored on SIM card on startup
         threading.Thread(target=self._sync_sim_messages, daemon=True).start()
@@ -875,7 +1034,8 @@ class ModemVoiceBridge:
                     self.signal_dbm = -113 + (csq * 2)
                 self.broadcast_event("status_update", self.get_status())
         elif line.startswith("+COPS:"):
-            match = re.search(r'\+COPS:\s*\d+,\d+,"([^"]+)"', line)
+            # +COPS: <mode>,<format>,"<operator>"[,<AcT>]  (3GPP TS 27.007)
+            match = re.search(r'\+COPS:\s*\d+\s*,\s*\d+\s*,\s*"([^"]+)"(?:\s*,\s*(\d+))?', line)
             if match:
                 raw_op = match.group(1)
                 op_map = {
@@ -886,7 +1046,26 @@ class ModemVoiceBridge:
                 }
                 self.carrier_name = op_map.get(raw_op, raw_op)
                 self.network_registered = True
+                if match.group(2) is not None:
+                    self.network_type = ACT_NAMES.get(int(match.group(2)), self.network_type)
                 self.broadcast_event("status_update", self.get_status())
+        elif line.startswith("+CREG:"):
+            # Unsolicited "+CREG: <stat>" or query reply "+CREG: <n>,<stat>[,...]"
+            toks = [t.strip() for t in line.split(":", 1)[1].split(",")]
+            if toks and toks[0].isdigit():
+                # "<n>,<stat>" (query reply) when the 2nd field is a plain number,
+                # otherwise "<stat>[,"<lac>","<ci>"]" (unsolicited).
+                stat = int(toks[1]) if len(toks) >= 2 and toks[1].isdigit() else int(toks[0])
+                registered = stat in (1, 5)  # 1 = home network, 5 = roaming
+                if registered != self.network_registered:
+                    self.network_registered = registered
+                    if not registered:
+                        self.network_type = "Not registered"
+                    else:
+                        self.send_at("AT+COPS?", wait_time=0)
+                    self.broadcast_event("status_update", self.get_status())
+        elif self._parse_identity_line(line):
+            self.broadcast_event("status_update", self.get_status())
         elif line.startswith("^MODE:"):
             if "5" in line:
                 self.network_type = "3G (HSPA+)"
@@ -894,6 +1073,45 @@ class ModemVoiceBridge:
                 self.network_type = "2G (EDGE)"
             self.network_registered = True
             self.broadcast_event("status_update", self.get_status())
+
+    def _parse_identity_line(self, line):
+        """
+        Reads modem identity from ATI ("Manufacturer: ...", "Model: ...", "Revision: ...",
+        "IMEI: ...") and AT+CGSN (a bare 15-digit IMEI). Returns True if something changed.
+        """
+        if time.time() > getattr(self, "_ident_until", 0):
+            return False  # only right after ATI / AT+CGSN, never from SMS text etc.
+        key, _, val = line.partition(":")
+        val = val.strip()
+        if re.fullmatch(r"\d{15}", line):
+            if self.imei != line:
+                self.imei = line
+                return True
+            return False
+        if not val:
+            return False
+        k = key.strip().lower()
+        if k == "manufacturer":
+            self.manufacturer = val
+            v = vendor_from_manufacturer(val)
+            if v and v != self.vendor:
+                # The port scan could not tell (generic driver names); adopt the real vendor.
+                self.vendor = v
+            return True
+        if k == "model":
+            brand = (self.manufacturer or "").split()[0] if self.manufacturer else ""
+            if brand and brand.lower() not in val.lower():
+                self.model = f"{brand.title()} {val}"   # e.g. "Huawei K4201"
+            else:
+                self.model = val
+            return True
+        if k in ("revision", "firmware"):
+            self.firmware = val
+            return True
+        if k == "imei" and re.fullmatch(r"\d{14,16}", val):
+            self.imei = val
+            return True
+        return False
 
     def _poll_loop(self):
         """
@@ -938,17 +1156,30 @@ class ModemVoiceBridge:
             "contact_name": self.active_contact_name
         })
         
-        # 1. Arm modem voice capability and set volume
-        self.send_at("AT^CVOICE=0", wait_time=0.1)
-        self.send_at("AT^DDSETEX=2", wait_time=0.1)
+        # 1. Set volume, then start PC voice audio (vendor-specific routing) right away so
+        #    ringback tone, network prompts and voice are heard.
         self.send_at("AT+CLVL=5", wait_time=0.1)
-        
-        # 2. Start PC voice audio immediately so ringback tone, network prompts, and voice are heard!
-        self.start_voice_audio()
-        
-        # 3. Submit cellular dial command
+        audio_ok = self.start_voice_audio()
+
+        # 2. Submit cellular dial command (standard 3GPP, works on every voice modem)
         self.send_at(f"ATD{clean_num};", wait_time=0.2)
-        return {"status": "dialing", "number": clean_num, "call_id": self.current_call_id}
+        result = {"status": "dialing", "number": clean_num, "call_id": self.current_call_id}
+        if not audio_ok:
+            result["warning"] = self.voice_audio_note()
+        return result
+
+    def voice_audio_supported(self):
+        """True when Dialtone knows how to route this modem's call audio to the PC."""
+        return bool(self.profile["voice_on"]) and bool(self.audio_port)
+
+    def voice_audio_note(self):
+        prof = self.profile
+        if not prof["voice_on"]:
+            return (f"Call placed, but Dialtone does not yet know how to route call audio for "
+                    f"{prof['name']} modems to the PC.")
+        if not self.audio_port:
+            return "Call placed, but this modem's voice (PCM) port was not found, so there is no PC audio."
+        return "Call placed, but PC call audio could not be started."
 
     def hangup(self):
         self.send_at("ATH", wait_time=0.1)
@@ -1014,8 +1245,12 @@ class ModemVoiceBridge:
             try:
                 if self.audio_router.running:
                     return True
-                print("[*] Engaging voice audio routing (COM6)...")
-                self.send_at("AT^DDSETEX=2", wait_time=0.2)
+                if not self.voice_audio_supported():
+                    print(f"[!] {self.voice_audio_note()}")
+                    return False
+                print(f"[*] Engaging voice audio routing ({self.audio_port})...")
+                for cmd in self.profile["voice_on"]:
+                    self.send_at(cmd, wait_time=0.15)
                 self.send_at("AT+CLVL=5", wait_time=0.1)
                 success = self.audio_router.start()
                 diagnostics.log("STATUS", f"start_voice_audio executed. Success: {success}")
@@ -1027,7 +1262,11 @@ class ModemVoiceBridge:
 
     def stop_voice_audio(self):
         with self.audio_lock:
+            was_running = self.audio_router.running
             self.audio_router.stop()
+            if was_running and is_valid_handle(self.h_at):
+                for cmd in self.profile["voice_off"]:
+                    self.send_at(cmd, wait_time=0.05)
             diagnostics.log("STATUS", "stop_voice_audio executed.")
 
     # -------------------------------------------------------------
@@ -1125,6 +1364,10 @@ class ModemVoiceBridge:
             "model": self.model if (self.modem_connected or mbim) else "Searching for Modem...",
             "imei": self.imei if self.modem_connected else "N/A",
             "firmware": self.firmware if self.modem_connected else "N/A",
+            "manufacturer": self.manufacturer if self.modem_connected else None,
+            "vendor": self.vendor if self.modem_connected else None,
+            "voice_audio_supported": self.voice_audio_supported() if self.modem_connected else False,
+            "voice_audio_verified": bool(self.modem_connected and self.profile["voice_verified"]),
             "carrier": self.carrier_name if (self.modem_connected or mbim) else "No Cellular Modem",
             "network_type": self.network_type if (self.modem_connected or mbim) else "Offline",
             "network_registered": self.network_registered if self.modem_connected else mbim,

@@ -112,16 +112,14 @@
     // --- Lucide-style Clean SVG Icons ---
     const Icon = {
       DialtoneLogo: () => (
-        <svg viewBox="0 0 32 32" className="w-7 h-7" fill="none">
-          <defs>
-            <linearGradient id="dialtoneGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#6366f1" />
-              <stop offset="50%" stopColor="#8b5cf6" />
-              <stop offset="100%" stopColor="#d946ef" />
-            </linearGradient>
-          </defs>
-          <path d="M7 6C7 4.89543 7.89543 4 9 4H16C22.6274 4 28 9.37258 28 16C28 22.6274 22.6274 28 16 28H9C7.89543 28 7 27.1046 7 26V6Z" fill="#7663e8" />
-          <path d="M12 9.5C12 8.67157 12.6716 8 13.5 8H16C20.4183 8 24 11.5817 24 16C24 20.4183 20.4183 24 16 24H13.5C12.6716 24 12 23.3284 12 22.5V9.5Z" fill="#111215" />
+        <svg viewBox="0 0 512 512" className="w-7 h-7" aria-hidden="true">
+          {/* Same mark as assets/dialtone-icon.svg (the app / taskbar icon). */}
+          <rect x="16" y="16" width="480" height="480" rx="112" fill="#7663e8" />
+          <g fill="none" stroke="#ffffff" strokeLinecap="round" strokeWidth="40">
+            <path d="M236 196a84 84 0 0 1 0 120" />
+            <path d="M292 140a164 164 0 0 1 0 232" />
+          </g>
+          <circle cx="178" cy="256" r="38" fill="#ffffff" />
         </svg>
       ),
       Home: () => (
@@ -742,6 +740,7 @@
             showToast(`Cannot place call: ${res.error || "unknown error"}`);
             return;
           }
+          if (res.warning) showToast(res.warning);
           setCurrentNav("calls");
         } catch (e) {
           showToast("Cannot reach the Dialtone service. Is it running?");
@@ -2777,7 +2776,7 @@
                         }</strong></div>
                         <div><span className="text-slate-400">Model:</span> <strong className="text-slate-200">{status.model}</strong></div>
                         <div><span className="text-slate-400">Interface:</span> <strong className="text-slate-200">{status.modem_connected ? 'AT serial port' : (status.mode === 'mbim' || /MBIM/i.test(status.network_type || '') ? 'Mobile Broadband (MBIM)' : 'Not detected')}</strong></div>
-                        <div><span className="text-slate-400">Audio Routing:</span> <strong className="text-slate-200">{status.modem_connected ? 'Modem PCM audio port' : 'Unavailable'}</strong></div>
+                        <div><span className="text-slate-400">Audio Routing:</span> <strong className="text-slate-200">{!status.modem_connected ? 'Unavailable' : status.voice_audio_supported ? `PCM over ${status.audio_port}` : 'No PC audio route for this modem'}</strong></div>
                         <div><span className="text-slate-400">Network:</span> <strong className="text-slate-200">{status.carrier} ({status.network_type})</strong></div>
                         <div><span className="text-slate-400">Network Registration:</span> {
                           !status.modem_connected ? <strong className="text-slate-400">Unknown (modem not connected)</strong>
@@ -2793,14 +2792,22 @@
                         <h4 className="text-xs uppercase font-bold tracking-wider text-slate-400 mb-3">Capabilities Matrix</h4>
                         <div className="space-y-2 text-xs">
                           {[
-                            "Voice Calls (PCM audio over the modem's audio port)",
-                            "SMS (SIM storage, GSM 7-bit & UCS-2 decoding)",
-                            "USSD (Session management, 3GPP TS 27.007)",
+                            { label: "Voice calls (dial, answer, hang up)", ok: status.modem_connected },
+                            {
+                              label: "Call audio through this PC",
+                              ok: status.modem_connected && status.voice_audio_supported,
+                              note: !status.modem_connected ? null
+                                : !status.voice_audio_supported ? "not supported for this modem yet"
+                                : !status.voice_audio_verified ? "untested on this brand" : null,
+                            },
+                            { label: "SMS (SIM storage, GSM 7-bit & UCS-2)", ok: status.modem_connected },
+                            { label: "USSD (balance, menus, mobile money)", ok: status.modem_connected },
                           ].map((cap) => (
-                            <div key={cap} className={`flex items-center gap-2 font-medium ${status.modem_connected ? "text-emerald-400" : "text-slate-500"}`}>
-                              <span className="text-sm">{status.modem_connected ? "✔" : "✕"}</span>
-                              <span className={status.modem_connected ? "text-slate-200" : "text-slate-500"}>
-                                {cap}{status.modem_connected ? "" : " — unavailable (modem not in serial mode)"}
+                            <div key={cap.label} className={`flex items-center gap-2 font-medium ${cap.ok ? "text-emerald-400" : "text-slate-500"}`}>
+                              <span className="text-sm">{cap.ok ? "✔" : "✕"}</span>
+                              <span className={cap.ok ? "text-slate-200" : "text-slate-500"}>
+                                {cap.label}
+                                {!status.modem_connected ? " — unavailable (modem not in serial mode)" : (cap.note ? ` — ${cap.note}` : "")}
                               </span>
                             </div>
                           ))}
