@@ -312,10 +312,13 @@ VENDOR_PROFILES = {
     "huawei": {
         "name": "Huawei", "vids": ("12D1",),
         "at_keywords": ("modem",), "audio_keywords": ("pc ui", "application", "audio"),
-        # ^SETPORT stores the composite (voice + serial) layout in the stick's NVRAM.
+        # The stick's port layout (^SETPORT, stored in its NVRAM) is only read here. Writing
+        # "FF;..." (as older Dialtone builds did) removes the CD-drive stage at power-up; on
+        # Windows 10/11 the stick then boots straight into internet (MBIM) mode and can no
+        # longer be switched to voice mode. See _handle_setport_reply.
         # ^USSDMODE=0: plain-text USSD. In mode 1 (PDU/hex, the default on some firmware,
         # e.g. K4201 22.158.41.00.5011) every text AT+CUSD request fails with CME ERROR.
-        "init": ['AT^SETPORT="A1,A2;1,2,3"', 'AT^SETPORT="FF;1,2,3"', "AT^USSDMODE=0",
+        "init": ["AT^SETPORT?", "AT^USSDMODE=0",
                  "AT^CVOICE=0,8000,16,20", "AT^DDSETEX=2"],
         "voice_on": ["AT^CVOICE=0", "AT^DDSETEX=2"], "voice_off": [],
         "voice_verified": True,
@@ -578,6 +581,20 @@ class ModemVoiceBridge:
         time.sleep(0.3)
         self._init_modem()
         return True
+
+    def _handle_setport_reply(self, line):
+        """
+        "^SETPORT:FF;1,2,3" means the stick skips its CD-drive stage at power-up, so Windows
+        puts it straight into internet mode and Dialtone can't switch it. Put the CD stage
+        (A1 = CD-ROM, A2 = SD card) back in front, keeping the rest of the layout.
+        """
+        value = line.split(":", 1)[1].strip().strip('"')
+        print(f"[*] Huawei port layout: {value}")
+        if value.upper().startswith("FF;") and not getattr(self, "_setport_fixed", False):
+            self._setport_fixed = True
+            fixed = "A1,A2;" + value.split(";", 1)[1]
+            print(f"[*] Restoring the CD-drive stage so mode switching works again: {fixed}")
+            self.send_at(f'AT^SETPORT="{fixed}"', wait_time=0)
 
     def release_to_internet(self):
         """
@@ -1142,6 +1159,8 @@ class ModemVoiceBridge:
                     else:
                         self.send_at("AT+COPS?", wait_time=0)
                     self.broadcast_event("status_update", self.get_status())
+        elif line.startswith("^SETPORT:"):
+            self._handle_setport_reply(line)
         elif line.startswith("+CPMS:"):
             # "+CPMS: "SM",<used>,<total>,..." (query) or "+CPMS: <used>,<total>,..." (set reply)
             nums = [int(n) for n in re.findall(r"\b\d+\b", line)]
