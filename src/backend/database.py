@@ -424,7 +424,27 @@ class DatabaseManager:
                 cursor.execute("SELECT id, phone_number, contact_name, unread_count FROM conversations WHERE phone_number = ?", (clean_num,))
             
             conv = cursor.fetchone()
-            
+
+            # Same text already stored for this conversation (e.g. a SIM message imported
+            # again on the next start): return it without touching the unread count.
+            if conv:
+                # Inbound: same text = same message. Outbound: only if the timestamp matches too,
+                # so sending "ok" twice from Dialtone still stores both.
+                cursor.execute("""
+                SELECT id, timestamp FROM messages
+                WHERE conversation_id = ? AND direction = ? AND message_text = ?
+                  AND (direction = 'inbound' OR timestamp = ?)
+                ORDER BY id DESC LIMIT 1
+                """, (conv["id"], direction, text, timestamp))
+                dup = cursor.fetchone()
+                if dup:
+                    conn.close()
+                    return {
+                        "id": dup["id"], "conversation_id": conv["id"], "phone_number": clean_num,
+                        "direction": direction, "text": text, "status": status,
+                        "timestamp": dup["timestamp"], "duplicate": True,
+                    }
+
             if not conv:
                 c = self.find_contact_by_number(clean_num)
                 c_name = c["name"] if c else None
@@ -444,27 +464,7 @@ class DatabaseManager:
                 WHERE id = ?
                 """, (text, timestamp, new_unread, conv_id))
 
-            # 2. Check duplicate message (same conversation, direction, text within 5 seconds)
-            cursor.execute("""
-            SELECT id FROM messages 
-            WHERE conversation_id = ? AND direction = ? AND message_text = ?
-            ORDER BY id DESC LIMIT 1
-            """, (conv_id, direction, text))
-            dup = cursor.fetchone()
-            if dup:
-                conn.commit()
-                conn.close()
-                return {
-                    "id": dup["id"],
-                    "conversation_id": conv_id,
-                    "phone_number": clean_num,
-                    "direction": direction,
-                    "text": text,
-                    "status": status,
-                    "timestamp": timestamp
-                }
-
-            # 3. Insert new message
+            # 2. Insert new message (duplicates were handled above)
             cursor.execute("""
             INSERT INTO messages (conversation_id, phone_number, direction, message_text, status, modem_index, timestamp)
             VALUES (?, ?, ?, ?, ?, ?, ?)

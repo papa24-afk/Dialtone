@@ -144,6 +144,41 @@ def find_cdfs_drive():
             pass
     return None, None
 
+def parse_modem_timestamp(ts_raw):
+    """'26/11/04,20:45:00+00' (3GPP TS 27.005 SCTS) -> '2026-11-04 20:45:00'; now() if unparseable."""
+    try:
+        dp, tp = ts_raw.split(",", 1)
+        tp = re.split(r"[+-]", tp)[0]
+        y, m, d = dp.split("/")
+        year = f"20{y}" if len(y) == 2 else y
+        return f"{year}-{m}-{d} {tp}"
+    except Exception:
+        return time.strftime("%Y-%m-%d %H:%M:%S")
+
+def join_long_sms_parts(msgs):
+    """
+    In text mode a long SMS (>160 GSM chars) arrives as separate SIM entries, one per part,
+    with no part numbers. Parts of one message come from the same sender within seconds and
+    every part except the last is full length (153 GSM-7 / 67 UCS-2 chars). Join those.
+    """
+    out = []
+    for m in msgs:
+        prev = out[-1] if out else None
+        if prev and prev["sender"] == m["sender"] and prev["direction"] == m["direction"]:
+            try:
+                t1 = time.mktime(time.strptime(prev["ts"], "%Y-%m-%d %H:%M:%S"))
+                t2 = time.mktime(time.strptime(m["ts"], "%Y-%m-%d %H:%M:%S"))
+                close_in_time = abs(t2 - t1) <= 15
+            except Exception:
+                close_in_time = False
+            last_part_len = prev.get("_last_part_len", len(prev["body"]))
+            if close_in_time and (last_part_len >= 150 or 64 <= last_part_len <= 70):
+                prev["body"] += m["body"]
+                prev["_last_part_len"] = len(m["body"])
+                continue
+        out.append(dict(m))
+    return out
+
 MBN_QUERY_FAILED = object()  # netsh timed out / could not run: "unknown", not "absent"
 
 def _parse_mbn_interfaces(out):
@@ -211,6 +246,10 @@ def query_windows_mbn_status():
         "signal_pct": signal_pct,
         "signal_dbm": signal_dbm,
         "state": "Connected (Data Mode)",
+        # USB stick (can be switched to voice mode by replugging) vs a modem built into the laptop.
+        "removable": "removable" in best.get("Device type", "").lower()
+                     or bool(re.search(r"huawei|vodafone|zte|e3372|k\d{4}", " ".join(
+                         [best.get("Model", ""), best.get("Manufacturer", "")]), re.I)),
     }
 
 WAVE_FORMAT_PCM = 1
@@ -274,7 +313,10 @@ VENDOR_PROFILES = {
         "name": "Huawei", "vids": ("12D1",),
         "at_keywords": ("modem",), "audio_keywords": ("pc ui", "application", "audio"),
         # ^SETPORT stores the composite (voice + serial) layout in the stick's NVRAM.
-        "init": ['AT^SETPORT="A1,A2;1,2,3"', 'AT^SETPORT="FF;1,2,3"', "AT^CVOICE=0,8000,16,20", "AT^DDSETEX=2"],
+        # ^USSDMODE=0: plain-text USSD. In mode 1 (PDU/hex, the default on some firmware,
+        # e.g. K4201 22.158.41.00.5011) every text AT+CUSD request fails with CME ERROR.
+        "init": ['AT^SETPORT="A1,A2;1,2,3"', 'AT^SETPORT="FF;1,2,3"', "AT^USSDMODE=0",
+                 "AT^CVOICE=0,8000,16,20", "AT^DDSETEX=2"],
         "voice_on": ["AT^CVOICE=0", "AT^DDSETEX=2"], "voice_off": [],
         "voice_verified": True,
     },
@@ -615,7 +657,8 @@ class ModemVoiceBridge:
                                           f"({mbn['carrier']}, {mbn['signal_pct']}%).")
                                 self.mbim_mode = True
                                 self.carrier_name, self.model, self.signal_percent, self.signal_dbm = new_vals
-                                self.network_type = "Data Mode (MBIM)"
+                                self.network_type = "Internet only"
+                                self.mbim_removable = mbn.get("removable", False)
                                 self.broadcast_event("status_update", self.get_status())
                         else:
                             # Require several clean "no modem" answers before giving up, so one
@@ -801,6 +844,16 @@ class ModemVoiceBridge:
                             self.ussd_pending = False
                             m_type = int(cusd_m.group(1))
                             decoded_text = decode_ussd_text(cusd_m.group(2))
+                            # Some networks split one answer into several "+CUSD: 0" parts
+                            # (e.g. Telecel *124#: main account, then bundles). Join parts that
+                            # arrive within a few seconds of each other instead of overwriting.
+                            prev = self.latest_ussd or {}
+                            now = time.time()
+                            if (m_type == 0 and prev.get("type") == 0 and prev.get("text")
+                                    and now - getattr(self, "_ussd_last_part", 0) < 8
+                                    and getattr(self, "_ussd_last_part", 0) >= getattr(self, "ussd_sent_time", 0)):
+                                decoded_text = prev["text"] + "\n\n" + decoded_text
+                            self._ussd_last_part = now
                             self.ussd_session_active = (m_type == 1)
                             self.latest_ussd = {
                                 "type": m_type,
@@ -854,30 +907,36 @@ class ModemVoiceBridge:
                             print(f"[SMS Received] From: {sender} | Text: {body}")
                             msg = db.save_message(sender, "inbound", body, "received", timestamp=ts_formatted)
                             self.broadcast_event("sms_received", msg)
-                            
+
                             consumed_len = len(text_view[:cmgr_m.end()].encode("utf-8", errors="replace"))
                             raw_buf = raw_buf[consumed_len:]
-                            
-                            if hasattr(self, '_last_fetched_idx') and self._last_fetched_idx:
-                                self.send_at(f"AT+CMGD={self._last_fetched_idx}", wait_time=0.05)
-                                self._last_fetched_idx = None
+                            # The message stays on the SIM; only check whether the SIM is nearly full.
+                            self._last_fetched_idx = None
+                            self.send_at("AT+CPMS?", wait_time=0)
                             continue
 
                     # 3. Check for +CMGL: (List SMS responses)
-                    if "+CMGL:" in text_view and "OK" in text_view:
+                    # Wait for the final OK that ends the list, not an older OK still in the buffer.
+                    if "+CMGL:" in text_view and text_view.rfind("\nOK") > text_view.rfind("+CMGL:"):
                         cmgl_items = list(re.finditer(r'\+CMGL:\s*(\d+),"([^"]+)","([^"]+)"(?:,[^,\r\n]*)*,"([^"]+)"\r?\n(.*?)\r?\n(?=\+CMGL:|OK|\r?\n\r?\n)', text_view, re.DOTALL))
                         if cmgl_items:
+                            parsed = []
                             for item in cmgl_items:
-                                idx = int(item.group(1))
                                 stat = item.group(2)
-                                sender = item.group(3)
-                                ts_raw = item.group(4)
-                                body = decode_sms_text(item.group(5))
-                                direction = "outbound" if "SENT" in stat.upper() else "inbound"
-                                msg = db.save_message(sender, direction, body, "received")
-                                # Clean up from SIM
-                                self.send_at(f"AT+CMGD={idx}", wait_time=0.05)
-                            
+                                parsed.append({
+                                    "idx": int(item.group(1)),
+                                    "direction": "outbound" if ("SENT" in stat.upper() or "STO" in stat.upper()) else "inbound",
+                                    "sender": item.group(3),
+                                    "ts": parse_modem_timestamp(item.group(4)),
+                                    "body": decode_sms_text(item.group(5)),
+                                })
+                            for m in join_long_sms_parts(parsed):
+                                db.save_message(m["sender"], m["direction"], m["body"], "received", timestamp=m["ts"])
+                            # Messages stay on the SIM (deleting them would lose them if the
+                            # database is ever lost); only clear read ones when the SIM is nearly full.
+                            self.send_at("AT+CPMS?", wait_time=0)
+                            self.broadcast_event("sms_received", {"synced": len(parsed)})
+
                             end_pos = cmgl_items[-1].end()
                             raw_buf = raw_buf[len(text_view[:end_pos].encode("utf-8", errors="replace")):]
                             continue
@@ -1064,6 +1123,14 @@ class ModemVoiceBridge:
                     else:
                         self.send_at("AT+COPS?", wait_time=0)
                     self.broadcast_event("status_update", self.get_status())
+        elif line.startswith("+CPMS:"):
+            # "+CPMS: "SM",<used>,<total>,..." (query) or "+CPMS: <used>,<total>,..." (set reply)
+            nums = [int(n) for n in re.findall(r"\b\d+\b", line)]
+            if len(nums) >= 2 and nums[1] > 0 and nums[0] >= nums[1] - 2:
+                # Nearly full: new SMS could not be received. Everything read is already saved
+                # in Dialtone's database, so delete only read messages (3GPP TS 27.005 delflag 1).
+                print(f"[SMS] SIM storage nearly full ({nums[0]}/{nums[1]}); clearing read messages already saved.")
+                self.send_at("AT+CMGD=1,1", wait_time=0)
         elif self._parse_identity_line(line):
             self.broadcast_event("status_update", self.get_status())
         elif line.startswith("^MODE:"):
@@ -1135,7 +1202,7 @@ class ModemVoiceBridge:
     # -------------------------------------------------------------
     def dial(self, number):
         if not self.modem_connected or not self.h_at:
-            return {"status": "error", "error": "Modem not connected"}
+            return {"status": "error", "error": "no modem in voice mode is plugged in"}
 
         clean_num = number.strip().replace(" ", "")
         self.active_number = clean_num
@@ -1175,24 +1242,26 @@ class ModemVoiceBridge:
     def voice_audio_note(self):
         prof = self.profile
         if not prof["voice_on"]:
-            return (f"Call placed, but Dialtone does not yet know how to route call audio for "
-                    f"{prof['name']} modems to the PC.")
+            return (f"Calling. Call sound through the PC isn't available for {prof['name']} modems yet, "
+                    f"so you won't hear the call here.")
         if not self.audio_port:
-            return "Call placed, but this modem's voice (PCM) port was not found, so there is no PC audio."
-        return "Call placed, but PC call audio could not be started."
+            return "Calling, but the modem's sound connection wasn't found, so you won't hear the call here. Try unplugging and replugging the modem."
+        return "Calling, but call sound couldn't start. Check your speaker and microphone in Windows Sound settings."
 
     def hangup(self):
         self.send_at("ATH", wait_time=0.1)
         self.send_at("AT+CHUP", wait_time=0.1)
         
-        duration = 0
-        if self.call_connected_time:
-            duration = int(time.time() - self.call_connected_time)
-        elif getattr(self, "call_start_time", None):
-            duration = int(time.time() - self.call_start_time)
+        # Only time spent actually talking counts; ringing time does not.
+        duration = int(time.time() - self.call_connected_time) if self.call_connected_time else 0
 
         if self.current_call_id:
-            status = "completed" if duration > 3 else "cancelled"
+            if self.call_connected_time:
+                status = "completed"
+            elif self.call_state == "INCOMING":
+                status = "declined"
+            else:
+                status = "cancelled"
             db.finish_call_record(self.current_call_id, status, duration)
 
         self.stop_voice_audio()
@@ -1282,7 +1351,8 @@ class ModemVoiceBridge:
             return {"status": "error", "message": "Modem not in AT command mode"}
         self.ussd_pending = True
         self.ussd_sent_time = time.time()
-        self.send_at(f'AT+CUSD=1,"{clean_code}"')
+        # ",15" = default GSM 7-bit alphabet (3GPP TS 23.038); required by many modems.
+        self.send_at(f'AT+CUSD=1,"{clean_code}",15')
         return {"status": "sent", "code": clean_code}
 
     def cancel_ussd(self):
@@ -1317,7 +1387,7 @@ class ModemVoiceBridge:
                     self._write_at_raw(b"\x1b")
                     msg = db.save_message(clean_num, "outbound", text, "failed")
                     self.broadcast_event("sms_failed", msg)
-                    return {"status": "failed", "error": "Prompt not received", "message": msg}
+                    return {"status": "failed", "error": "the modem didn't respond, try again in a moment", "message": msg}
                 
                 # 4. Send SMS body + Ctrl+Z (\x1a)
                 body = text.encode("utf-8") + b"\x1a"
@@ -1359,6 +1429,7 @@ class ModemVoiceBridge:
         return {
             "modem_connected": self.modem_connected,
             "mbim_mode": mbim,
+            "mbim_removable": bool(mbim and getattr(self, "mbim_removable", False)),
             "port": self.at_port if self.modem_connected else ("Mobile Broadband" if mbim else "Disconnected"),
             "audio_port": self.audio_port if self.modem_connected else "Disconnected",
             "model": self.model if (self.modem_connected or mbim) else "Searching for Modem...",

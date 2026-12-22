@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The backend is stopped when the window closes, and it exits by itself if the shell is killed.
 - User data moved to `%APPDATA%\Dialtone` (an existing `switchboard.db` next to the source is copied over once). Logs go to `%APPDATA%\Dialtone\logs\backend.log`.
 - **UI restyle**: neutral dark palette with one accent colour, no gradients, glows or blur, a 12px minimum text size, and a cleaner, responsive Home layout.
+- **Plain-language UI**: "USSD" is now "Balance & Codes"; signal shows as Excellent/Good/Fair/Weak; "MBIM / data mode" is "Internet only"; technical details (ports, IMEI, dBm, audio rates) are tucked under "Technical details (for support)"; error messages say what to do next.
+- Step-by-step guide to switch a USB modem to voice mode, a separate message when only a built-in laptop modem is found, a "Having trouble?" help section on the Devices page, and a hint on the dialer when no modem is ready.
+- Message and conversation times show "Yesterday", a weekday or a date for older texts instead of only the time.
+- Calls: recent calls show the outcome (missed, declined, cancelled or duration) with call-back and message buttons.
+
+### Fixed
+- **SMS import no longer deletes texts from the SIM.** Read texts are cleared only when the SIM is nearly full. Long texts that arrive in parts are joined into one message, and the real received time is kept.
+- A text imported again on the next start no longer raises the unread count.
+- USSD on Huawei sticks set to PDU mode failed with an error; Dialtone now sets text mode, and replies that arrive in several parts are joined.
+- A call that was never answered showed as "completed" with the ringing time as its duration.
 
 - **Other USB modem brands**:
   - Detection, identity, network type and registration now work for Huawei, Quectel, SIMCom, ZTE, Sierra Wireless, Telit, Fibocom and Qualcomm-based modems, using standard `ATI`, `AT+CGSN`, `+COPS` and `+CREG` replies.
