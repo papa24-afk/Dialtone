@@ -122,6 +122,25 @@ def send_scsi_cdb(target_dev, cdb_bytes):
     k32.CloseHandle(h)
     return bool(ok or err in (121, 1117))
 
+# Windows decides at plug-in which setup a Huawei stick (12D1:1F17) uses: with the
+# "Microsoft OS descriptor" query on (osvc=01DE, the default) it picks internet-only (MBIM);
+# with it off (osvc=0000) it shows the CD drive, which Dialtone switches to voice mode.
+HUAWEI_USBFLAGS_KEY = r"SYSTEM\CurrentControlSet\Control\usbflags\12D11F170102"
+
+def set_huawei_plugin_mode(voice):
+    """Sets how the stick comes up the next time it starts. Returns False if Windows refuses
+    (the key needs a one-time permission grant for this account)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, HUAWEI_USBFLAGS_KEY, 0,
+                            winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "osvc", 0, winreg.REG_BINARY, b"\x00\x00" if voice else b"\x01\xde")
+        print(f"[*] Huawei stick will start in {'voice-ready' if voice else 'internet'} mode next time.")
+        return True
+    except OSError as e:
+        print(f"[-] Cannot set the Huawei start-up mode ({e}); a replug may be needed to switch modes.")
+        return False
+
 def find_cdfs_drive():
     """
     Finds the virtual CD-ROM a Huawei/Vodafone stick shows in storage mode.
@@ -602,10 +621,13 @@ class ModemVoiceBridge:
         internet (Mobile Broadband) mode; other brands are just disconnected.
         """
         self.shutting_down = True  # stops the switcher from flipping it back to voice mode
+        if self.vendor == "huawei" or getattr(self, "mbim_removable", False):
+            set_huawei_plugin_mode(voice=False)  # so the restart below lands in internet mode
         reboot = self.profile.get("reboot") if self.modem_connected else None
         if reboot:
+            # Restart first: stopping call audio can be slow right after a call, and the
+            # desktop shell only waits a few seconds before force-stopping the backend.
             try:
-                self.stop_voice_audio()
                 print("[*] Restarting modem so it returns to internet mode...")
                 for cmd in reboot:
                     self.send_at(cmd, wait_time=0.5)
@@ -650,15 +672,12 @@ class ModemVoiceBridge:
                     if letter and (now - last_switch > 12):
                         print(f"[+] Detected Huawei/Vodafone CDFS drive on {letter}: ({name})")
                         last_switch = now
-                        # 1. Modem Mode CDB
-                        send_scsi_cdb(letter, bytes.fromhex("11062000000100000000000000000000"))
-                        time.sleep(0.3)
-                        # 2. HuaweiNewMode CDB
-                        send_scsi_cdb(letter, bytes.fromhex("11060000000000000000000000000000"))
-                        time.sleep(0.3)
-                        # 3. SCSI Eject CDB
-                        send_scsi_cdb(letter, bytes.fromhex("1b000000020000000000000000000000"))
-                        print("[+] Huawei mode switch commands dispatched! Dongle rebooting into Serial Mode (PID 14FB)...")
+                        # Huawei "switch to serial ports" command (tested on K4201: the stick
+                        # re-appears as 12D1:1001 with modem, diagnostics/voice and PCUI ports).
+                        # The old 11 06 00 "mode" command made this stick drop off USB until it
+                        # was replugged, so it is no longer sent.
+                        send_scsi_cdb(letter, bytes.fromhex("11063000000000010000000000000000"))
+                        print("[+] Huawei switch command sent. The modem restarts with its voice and SMS ports...")
             except Exception:
                 pass
             time.sleep(0.25)
@@ -1381,7 +1400,14 @@ class ModemVoiceBridge:
     # -------------------------------------------------------------
     def send_ussd(self, code):
         clean_code = code.strip()
-        print(f"[*] Sending USSD: {clean_code}")
+        # Never log what is typed into a menu (it is often a mobile-money PIN), and only the
+        # service number of a code, since codes like *110*1*<PIN># can carry secrets too.
+        if self.ussd_session_active or not clean_code.startswith(("*", "#")):
+            print("[*] Sending USSD menu reply (not logged)")
+        else:
+            m = re.match(r"[*#]+\d+", clean_code)
+            shown = m.group(0) + ("#" if m.group(0) == clean_code.rstrip("#") else "…") if m else "(code)"
+            print(f"[*] Sending USSD: {shown}")
         if not self.modem_connected or not is_valid_handle(self.h_at):
             msg = {"type": 2, "text": "Cellular AT port not active (Modem in Broadband Data Mode).", "active": False, "time": time.strftime("%H:%M:%S")}
             self.latest_ussd = msg
@@ -1673,8 +1699,10 @@ class APIHandler(BaseHTTPRequestHandler):
         if self.path == "/api/shutdown":
             # Sent by the desktop shell when Dialtone quits: hand the modem back to
             # Windows in internet mode, then exit.
+            print("[*] Shutdown requested by the desktop shell.")
             self._respond_json({"status": "ok"})
             def _finish():
+                threading.Timer(6.0, lambda: os._exit(0)).start()  # never outlive a stuck cleanup
                 try:
                     bridge.release_to_internet()
                 finally:
@@ -1853,6 +1881,7 @@ def _watch_parent_process(parent_pid):
         return
     k32.WaitForSingleObject(h, 0xFFFFFFFF)  # INFINITE
     print("[*] Desktop shell exited. Shutting down backend...")
+    threading.Timer(6.0, lambda: os._exit(0)).start()  # never outlive a stuck cleanup
     try:
         bridge.release_to_internet()
     except Exception:
@@ -1879,6 +1908,7 @@ def run_server(port=API_PORT):
     if parent_pid.isdigit():
         threading.Thread(target=_watch_parent_process, args=(int(parent_pid),), name="Parent-Watchdog", daemon=True).start()
 
+    set_huawei_plugin_mode(voice=True)  # a Huawei stick plugged in from now on comes up voice-ready
     at_p, aud_p = scan_cellular_modem_ports()
     if at_p:
         bridge.open(at_p, aud_p)

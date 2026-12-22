@@ -20,8 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **SMS import no longer deletes texts from the SIM.** Read texts are cleared only when the SIM is nearly full. Long texts that arrive in parts are joined into one message, and the real received time is kept.
+- Closing the window now takes about a second: the backend restarts the modem and exits by itself instead of being force-stopped (which had left the stick in voice mode).
+- **Codes typed into a USSD menu (such as a mobile-money PIN) are no longer written to the log**; long codes only log their service number.
 - A text imported again on the next start no longer raises the unread count.
 - USSD on Huawei sticks set to PDU mode failed with an error; Dialtone now sets text mode, and replies that arrive in several parts are joined.
+- Huawei mode switch: Dialtone now sends the single serial-mode switch command (11 06 30). The old 11 06 00 command made a K4201 drop off USB until it was replugged.
 - A call that was never answered showed as "completed" with the ringing time as its duration.
 
 - **Other USB modem brands**:
