@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **SMS import no longer deletes texts from the SIM.** Read texts are cleared only when the SIM is nearly full. Long texts that arrive in parts are joined into one message, and the real received time is kept.
+- **No replug needed (optional setup):** when the one-time `\Dialtone\Restart modem` task is set up (see `tools/windows/README.md`), Dialtone restarts a Huawei stick it finds in internet mode, so it comes back in voice mode by itself. The app shows "Switching to voice mode..." meanwhile.
 - Closing the window now takes about a second: the backend restarts the modem and exits by itself instead of being force-stopped (which had left the stick in voice mode).
 - **Codes typed into a USSD menu (such as a mobile-money PIN) are no longer written to the log**; long codes only log their service number.
 - A text imported again on the next start no longer raises the unread count.

@@ -141,6 +141,26 @@ def set_huawei_plugin_mode(voice):
         print(f"[-] Cannot set the Huawei start-up mode ({e}); a replug may be needed to switch modes.")
         return False
 
+# Optional Windows scheduled task, set up once with admin rights, that makes Windows find
+# the stick again as if it were replugged (C:\ProgramData\Dialtone\restart-modem.ps1).
+# A stick in internet (MBIM) mode ignores AT commands, so this is the only way to switch
+# it to voice mode without a physical replug.
+RESTART_TASK = r"\Dialtone\Restart modem"
+
+def run_restart_task():
+    """Starts the restart task. Returns False if it isn't set up on this PC."""
+    try:
+        r = subprocess.run(["schtasks", "/run", "/tn", RESTART_TASK], capture_output=True,
+                           text=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode == 0:
+            print("[*] Restarting the USB modem so it comes back in voice mode...")
+            return True
+        print("[*] Modem restart task not set up; unplug and replug the modem to switch it.")
+    except Exception as e:
+        print(f"[-] Could not start the modem restart task: {e!r}")
+    return False
+
 def find_cdfs_drive():
     """
     Finds the virtual CD-ROM a Huawei/Vodafone stick shows in storage mode.
@@ -621,6 +641,27 @@ class ModemVoiceBridge:
         internet (Mobile Broadband) mode; other brands are just disconnected.
         """
         self.shutting_down = True  # stops the switcher from flipping it back to voice mode
+        self._release_to_internet_inner()
+
+    def _switch_stick_to_voice(self):
+        """A removable stick showed up in internet-only mode while Dialtone is open: set it
+        to come up voice-ready and restart it through the restart task, if that is set up.
+        At most 3 tries per run, 90 s apart, so a stick that won't switch isn't restarted
+        over and over."""
+        now = time.time()
+        tries = getattr(self, "_stick_restart_tries", 0)
+        if (getattr(self, "shutting_down", False) or tries >= 3
+                or now - getattr(self, "_stick_restart_at", 0) < 90):
+            return
+        if not set_huawei_plugin_mode(voice=True):
+            return  # it would come back in internet mode anyway
+        self._stick_restart_at = now
+        if run_restart_task():
+            self._stick_restart_tries = tries + 1
+        else:
+            self._stick_restart_tries = 3  # not set up on this PC: don't keep trying
+
+    def _release_to_internet_inner(self):
         if self.vendor == "huawei" or getattr(self, "mbim_removable", False):
             set_huawei_plugin_mode(voice=False)  # so the restart below lands in internet mode
         reboot = self.profile.get("reboot") if self.modem_connected else None
@@ -715,6 +756,8 @@ class ModemVoiceBridge:
                                 self.network_type = "Internet only"
                                 self.mbim_removable = mbn.get("removable", False)
                                 self.broadcast_event("status_update", self.get_status())
+                                if not was_mbim and self.mbim_removable:
+                                    self._switch_stick_to_voice()
                         else:
                             # Require several clean "no modem" answers before giving up, so one
                             # odd netsh reply never makes the UI drop to "Searching".
@@ -1494,6 +1537,9 @@ class ModemVoiceBridge:
             "modem_connected": self.modem_connected,
             "mbim_mode": mbim,
             "mbim_removable": bool(mbim and getattr(self, "mbim_removable", False)),
+            # True for ~45 s after Dialtone started the restart task (see _switch_stick_to_voice).
+            "modem_switching": bool(not self.modem_connected and getattr(self, "_stick_restart_tries", 0) in (1, 2, 3)
+                                    and time.time() - getattr(self, "_stick_restart_at", 0) < 45),
             "port": self.at_port if self.modem_connected else ("Mobile Broadband" if mbim else "Disconnected"),
             "audio_port": self.audio_port if self.modem_connected else "Disconnected",
             "model": self.model if (self.modem_connected or mbim) else "Searching for Modem...",
