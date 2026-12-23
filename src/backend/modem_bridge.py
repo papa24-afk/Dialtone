@@ -161,6 +161,41 @@ def run_restart_task():
         print(f"[-] Could not start the modem restart task: {e!r}")
     return False
 
+# Huawei "switch to serial ports" commands (SCSI CDBs sent to the stick's CD drive):
+SWITCH_TO_1001 = "11063000000000010000000000000000"  # 12D1:1001, vendor ports: need a driver
+SWITCH_TO_14FB = "11060000000000000000000000000000"  # 12D1:14FB, standard ports: built-in driver
+
+def _huawei_1001_has_driver():
+    """True if Windows already has a serial driver bound to a K4201's 1001-mode ports
+    (installed by the Vodafone/Huawei software or bound by hand)."""
+    try:
+        import winreg
+        base = r"SYSTEM\CurrentControlSet\Enum\USB\VID_12D1&PID_1001&MI_00"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as k:
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(k, i)
+                except OSError:
+                    return False
+                i += 1
+                try:
+                    with winreg.OpenKey(k, sub) as dev:
+                        if winreg.QueryValueEx(dev, "Service")[0]:
+                            return True
+                except OSError:
+                    pass
+    except OSError:
+        return False
+
+def huawei_switch_commands():
+    """Order to try the switch commands in. 11 06 30 (to 1001) has been reliable on the
+    K4201; 11 06 00 (to 14FB) needs no driver but has made the stick drop off USB, so it
+    comes first only on a PC with no driver for the 1001 ports."""
+    if _huawei_1001_has_driver():
+        return [SWITCH_TO_1001, SWITCH_TO_14FB]
+    return [SWITCH_TO_14FB, SWITCH_TO_1001]
+
 def find_cdfs_drive():
     """
     Finds the virtual CD-ROM a Huawei/Vodafone stick shows in storage mode.
@@ -706,24 +741,25 @@ class ModemVoiceBridge:
         print("[*] Huawei CDFS auto-switcher armed. Monitoring USB insertion...")
         last_switch = 0
         tries = 0
-        # Huawei switch commands, tried in turn while the CD drive stays:
-        # - 11 06 00: the stick comes back as 12D1:14FB with standard (CDC-ACM) serial ports,
-        #   which Windows' built-in usbser driver takes on any PC. Tested on the K4201.
-        #   (It once made the stick drop off USB, but only while the 14FB start-up mode had
-        #   been changed in the registry; with Windows' default it works.)
-        # - 11 06 30 ... 01: 12D1:1001 with vendor-specific ports, which need a driver bound
-        #   by hand. Kept as a fallback for sticks that ignore the first command.
-        commands = ["11060000000000000000000000000000", "11063000000000010000000000000000"]
+        first_seen = 0
         while True:
             try:
                 if not self.modem_connected and not getattr(self, "shutting_down", False):
                     letter, name = find_cdfs_drive()
                     now = time.time()
-                    if not letter and now - last_switch > 60:
-                        tries = 0
-                    if letter and (now - last_switch > 12):
+                    if not letter:
+                        first_seen = 0
+                        if now - last_switch > 60:
+                            tries = 0
+                    elif not first_seen:
+                        first_seen = now
+                    # Wait 3 s after the drive appears: Windows reads it first (AutoPlay), and
+                    # a K4201 switched in the middle of those reads can lock up and drop off
+                    # USB until it is replugged.
+                    if letter and now - first_seen >= 3 and (now - last_switch > 12):
                         print(f"[+] Detected Huawei/Vodafone CDFS drive on {letter}: ({name})")
                         last_switch = now
+                        commands = huawei_switch_commands()
                         send_scsi_cdb(letter, bytes.fromhex(commands[tries % len(commands)]))
                         tries += 1
                         print("[+] Huawei switch command sent. The modem restarts with its voice and SMS ports...")
