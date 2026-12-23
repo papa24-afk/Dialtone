@@ -1,16 +1,41 @@
-# Switching a Huawei stick without a replug (optional, Windows)
+# Using a Huawei stick on a new Windows PC
 
 Huawei sticks such as the Vodafone K4201 have two modes:
 
 - **Internet mode** (Windows "Mobile Broadband"). This is what Windows picks by default.
 - **Voice mode**: serial ports that Dialtone uses for calls, texts and balance codes.
+  Voice mode uses Windows' built-in serial driver, so no driver needs installing.
+
+Windows puts a new stick in internet mode. To get to voice mode, Dialtone needs the stick
+to show its USB drive (CD) first. Then it sends the switch command.
+
+## The one step every new PC needs
+
+Run this once from an **administrator** command prompt or PowerShell, then unplug and
+replug the stick:
+
+```powershell
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\usbflags\12D11F170102" /v osvc /t REG_BINARY /d 0000 /f
+```
+
+From then on, the stick comes up as its USB drive, and Dialtone switches it to voice mode
+within about 20 seconds when Dialtone is open. Without Dialtone, the stick stays as the USB
+drive and gives no internet. To have Dialtone switch it back to internet mode when you quit,
+also do step 1 below. To skip the replug, also do step 2.
+
+`12D11F170102` is the K4201's ID. Another Huawei model has a different ID: look under
+`HKLM\SYSTEM\CurrentControlSet\Control\usbflags` for the `12D1....` key with an `osvc` value.
+Leave the keys of its voice-mode IDs alone (`12D114FB...`, `12D11001...`). Setting those to
+`0000` stops the stick from starting in voice mode.
+
+# Switching modes automatically (optional)
 
 The stick only changes mode when it restarts. When Dialtone opens, it sets the stick to come
 back in voice mode. When you quit, it sets it back to internet mode and restarts the stick
 with a modem command. A stick in internet mode doesn't accept modem commands, so on its own
 Dialtone can't restart it, and you have to unplug and replug it once after opening Dialtone.
 
-An optional one-time setup removes that replug. It needs an administrator PowerShell.
+The optional steps below change that. They need an administrator PowerShell.
 
 ## 1. Let your account set the stick's start-up mode
 

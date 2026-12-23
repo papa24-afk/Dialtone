@@ -705,19 +705,27 @@ class ModemVoiceBridge:
     def _cdfs_switcher_loop(self):
         print("[*] Huawei CDFS auto-switcher armed. Monitoring USB insertion...")
         last_switch = 0
+        tries = 0
+        # Huawei switch commands, tried in turn while the CD drive stays:
+        # - 11 06 00: the stick comes back as 12D1:14FB with standard (CDC-ACM) serial ports,
+        #   which Windows' built-in usbser driver takes on any PC. Tested on the K4201.
+        #   (It once made the stick drop off USB, but only while the 14FB start-up mode had
+        #   been changed in the registry; with Windows' default it works.)
+        # - 11 06 30 ... 01: 12D1:1001 with vendor-specific ports, which need a driver bound
+        #   by hand. Kept as a fallback for sticks that ignore the first command.
+        commands = ["11060000000000000000000000000000", "11063000000000010000000000000000"]
         while True:
             try:
                 if not self.modem_connected and not getattr(self, "shutting_down", False):
                     letter, name = find_cdfs_drive()
                     now = time.time()
+                    if not letter and now - last_switch > 60:
+                        tries = 0
                     if letter and (now - last_switch > 12):
                         print(f"[+] Detected Huawei/Vodafone CDFS drive on {letter}: ({name})")
                         last_switch = now
-                        # Huawei "switch to serial ports" command (tested on K4201: the stick
-                        # re-appears as 12D1:1001 with modem, diagnostics/voice and PCUI ports).
-                        # The old 11 06 00 "mode" command made this stick drop off USB until it
-                        # was replugged, so it is no longer sent.
-                        send_scsi_cdb(letter, bytes.fromhex("11063000000000010000000000000000"))
+                        send_scsi_cdb(letter, bytes.fromhex(commands[tries % len(commands)]))
+                        tries += 1
                         print("[+] Huawei switch command sent. The modem restarts with its voice and SMS ports...")
             except Exception:
                 pass
