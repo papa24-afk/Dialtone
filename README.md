@@ -286,19 +286,27 @@ The files aren't code-signed, so Windows SmartScreen may show a warning the firs
 
 ## Screenshot Gallery
 
-All screenshots below represent the physical Dialtone interface:
+Taken from Dialtone running on Windows 11 with a Vodafone K4201 modem on Telecel Ghana. The call screens are from a real phone call. Phone numbers are covered for privacy.
 
-| View | Screenshot Placeholder | Status |
-| :--- | :--- | :---: |
-| **Hardware Photograph** | `docs/screenshots/huawei_k4201_hardware.jpg` | **Verified & Present** |
-| **Main Dashboard** | `docs/screenshots/01_main_interface.png` | *Pending Photographic Upload* |
-| **Active Telephony Dialer** | `docs/screenshots/03_dial_pad.png` | *Pending Photographic Upload* |
-| **Active Call Screen** | `docs/screenshots/04_active_call.png` | *Pending Photographic Upload* |
-| **Interactive USSD Console** | `docs/screenshots/07_ussd_terminal.png` | *Pending Photographic Upload* |
-| **Audio Routing Diagnostics** | `docs/screenshots/08_audio_settings.png` | *Pending Photographic Upload* |
-| **Device Manager Hardware IDs** | `docs/screenshots/09_device_manager.png` | *Pending Photographic Upload* |
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/04_active_call.png" alt="Dialtone: Active call with the running call timer" width="420" /><br /><em>Active call with the running call timer</em></td>
+    <td align="center"><img src="docs/screenshots/11_calling.png" alt="Dialtone: Calling" width="420" /><br /><em>Calling</em></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/10_call_ended.png" alt="Dialtone: Call ended, with the total call time" width="420" /><br /><em>Call ended, with the total call time</em></td>
+    <td align="center"><img src="docs/screenshots/03_dial_pad.png" alt="Dialtone: Dial pad and recent calls" width="420" /><br /><em>Dial pad and recent calls</em></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/01_main_interface.png" alt="Dialtone: Home" width="420" /><br /><em>Home</em></td>
+    <td align="center"><img src="docs/screenshots/02_connected_modem.png" alt="Dialtone: Devices" width="420" /><br /><em>Devices</em></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/screenshots/08_audio_settings.png" alt="Dialtone: Audio" width="420" /><br /><em>Audio</em></td>
+  </tr>
+</table>
 
-*To contribute genuine screenshots from your hardware sessions, see [docs/screenshots/README.md](docs/screenshots/README.md).*
+*To contribute screenshots from your own modem, see [docs/screenshots/README.md](docs/screenshots/README.md).*
 
 ---
 

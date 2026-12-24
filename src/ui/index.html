@@ -111,8 +111,8 @@
 
     // --- Lucide-style Clean SVG Icons ---
     const Icon = {
-      DialtoneLogo: () => (
-        <svg viewBox="0 0 512 512" className="w-7 h-7" aria-hidden="true">
+      DialtoneLogo: ({ className = "w-7 h-7" }) => (
+        <svg viewBox="0 0 512 512" className={className} aria-hidden="true">
           {/* Same mark as assets/dialtone-icon.svg (the app / taskbar icon). */}
           <rect x="16" y="16" width="480" height="480" rx="112" fill="#7663e8" />
           <g fill="none" stroke="#ffffff" strokeLinecap="round" strokeWidth="40">
@@ -373,7 +373,7 @@
       }
       return ({
         missed: "Missed", declined: "Declined", cancelled: "Cancelled",
-        busy: "Busy", failed: "No answer",
+        busy: "Busy", failed: "No answer", dialing: "Calling", incoming: "Ringing", connected: "On call",
       })[call.status] || (call.status || "");
     }
 
@@ -3412,11 +3412,7 @@
                   <div className="mt-6 p-6 rounded-3xl bg-surface-card border border-surface-border shadow-xl space-y-4">
                     <div className="flex items-center justify-between border-b border-surface-border pb-3">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-brand-600/30 flex items-center justify-center text-brand-400">
-                          <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M3 15c3-6 6-6 9 0s6 6 9 0" />
-                          </svg>
-                        </div>
+                        <Icon.DialtoneLogo className="w-10 h-10" />
                         <div>
                           <h3 className="text-base font-bold text-white">About Dialtone</h3>
                           <p className="text-xs text-slate-400">Calls, texts and balance checks from your PC</p>
