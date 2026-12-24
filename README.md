@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/dialtone-banner.svg" alt="Dialtone — Desktop Cellular Communication Suite" width="100%" />
+  <img src="assets/dialtone-banner.svg" alt="Dialtone: calls, texts and balance checks from your Windows PC" width="100%" />
 </p>
 
 <p align="center">
