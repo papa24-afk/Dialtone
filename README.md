@@ -19,6 +19,10 @@
   <b>Modern open-source alternative to legacy Huawei Mobile Partner, Vodafone Mobile Connect, and proprietary modem dialers.</b>
 </p>
 
+<p align="center">
+  Developed by <a href="https://github.com/papa24-afk"><b>papa24-afk</b></a>
+</p>
+
 ---
 
 ## Table of Contents
@@ -222,6 +226,13 @@ To maintain strict scientific and technical accuracy, this repository documents 
 
 ## Installation & Quick Start
 
+### Download
+Get the latest version from the [Releases page](https://github.com/papa24-afk/Dialtone/releases/latest):
+- **`Dialtone_1.1.0_x64-setup.exe`**: the installer (recommended).
+- **`Dialtone-portable.zip`**: runs without installing. Extract it and keep both files in the same folder.
+
+The files aren't code-signed, so Windows SmartScreen may show a warning the first time.
+
 ### Running from Source
 1. **Clone the repository:**
    ```bash
@@ -348,3 +359,5 @@ We welcome contributions from modem enthusiasts, reverse engineers, and cellular
 ## License
 
 Dialtone is open-source software licensed under the **[MIT License](LICENSE)**.
+
+Developed by [papa24-afk](https://github.com/papa24-afk).
