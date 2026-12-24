@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/papa24-afk/Dialtone/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0-7c3aed.svg?style=flat-square" alt="GitHub release" /></a>
+  <a href="https://github.com/papa24-afk/Dialtone/releases"><img src="https://img.shields.io/badge/Release-v1.1.0-7c3aed.svg?style=flat-square" alt="GitHub release" /></a>
   <a href="https://github.com/papa24-afk/Dialtone/actions"><img src="https://img.shields.io/badge/CI-Passing-10b981.svg?style=flat-square" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License: MIT" /></a>
   <a href="docs/INSTALLATION.md"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(64--bit)-0078D6.svg?style=flat-square" alt="Platform: Windows" /></a>
@@ -58,7 +58,6 @@ For years, millions of users around the world managed USB cellular modems with *
 | **Interactive USSD (*124#, *110#)** | No | Text Only / Unreliable | Raw AT Only | **Yes (Interactive Menus)** |
 | **SMS Conversations & Threads** | Basic Alert Only | Clunky / Outdated | Raw AT Only | **Yes (Threaded Inbox)** |
 | **Automated SCSI Mode Switch** | No | Requires CD-ROM Autorun | No | **Yes (Built-in CDB)** |
-| **NVRAM Port Configuration** | No | No | Manual AT Only | **Yes (`AT^SETPORT`)** |
 | **Open Source (MIT)** | Closed | Proprietary | Varies | **100% Free & Open Source** |
 
 ---
@@ -72,7 +71,7 @@ Modern desktop operating systems treat USB cellular modems almost exclusively as
 1. **Voice Telephony:** Make and receive standard cellular calls directly from your PC using your computer's microphone and speakers.
 2. **Interactive USSD Terminal:** Query real-time airtime balances, purchase data bundles, and navigate complex carrier menus (*124#, *110#, etc.).
 3. **SMS Messaging:** Send and receive standard SMS text messages with persistent local conversation threads.
-4. **Hardware Persistence:** Automatically switch modems from storage mode into composite serial mode and lock preferred port configurations into the modem's onboard NVRAM.
+4. **Hardware Persistence:** Automatically switch supported Huawei sticks from storage mode into serial (voice) mode. On a PC with the optional setup in [tools/windows](tools/windows/README.md), Dialtone also puts the stick back in internet mode when it closes.
 
 ### Intended Users
 - **Remote workers and desk setups** routing incoming cellular phone calls directly through a PC headset.
@@ -118,10 +117,9 @@ Dialtone utilizes an asynchronous, non-blocking Win32 serial architecture. Inste
 
 ## Main Features (Verified)
 
-Every feature listed below has been verified and confirmed against physical cellular hardware:
+Verified on one modem, the Huawei / Vodafone K4201. Other modems are untested (see [Supported Hardware](#supported-hardware)):
 
-- [x] **Automatic Mode Switching:** Built-in SCSI Pass-Through dispatcher sends vendor CDB eject commands to automatically transition dongles from CD-ROM/storage mode into composite serial mode (`PID 14FB`).
-- [x] **Hardware NVRAM Port Locking:** Capability to flash `AT^SETPORT="A1,A2;1,2,3"` permanently into modem flash memory so it retains Voice + Serial mode across all reboots and machines.
+- [x] **Automatic Mode Switching:** Sends the vendor's SCSI switch command to move a Huawei stick from CD-ROM/storage mode into serial mode (`PID 14FB` or `PID 1001`).
 - [x] **Dynamic Port Detection:** Automatically scans Windows CDC-ACM serial ports and identifies the primary AT command port (`COM7`) and secondary voice PCM port (`COM6`).
 - [x] **Interactive USSD Terminal:** Real-time single and multi-line USSD sessions with live carrier response rendering, interactive reply prompt, and session timeout management.
 - [x] **SMS Text Messaging:** Send and receive SMS messages via 3GPP text mode (`AT+CMGF=1`) with automatic SIM card synchronization on startup (`AT+CMGL="ALL"`).
@@ -133,12 +131,16 @@ Every feature listed below has been verified and confirmed against physical cell
 
 ## Supported Hardware
 
-| Modem Model | Chipset | Verified Operating Modes | Voice Calling | SMS | USSD | Status |
-| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Huawei K4201**<br>*(Vodafone K4201-I)* | HiSilicon / Balong V3R2 | `VID_12D1&PID_14FB` (Serial)<br>`VID_12D1&PID_14DB` (MBIM)<br>`VID_12D1&PID_1F01` (CDFS) | **Yes**<br>*(PCM COM6)* | **Yes** | **Yes** | **Physically Verified & Tested** |
-| **Huawei E303 / E3531** | HiSilicon Balong | `VID_12D1&PID_14DC` / `PID_1001` | *Firmware Dependent* | Supported | Supported | *Architecture Ready (Untested)* |
-| **Huawei E3372** | HiSilicon Balong | `VID_12D1&PID_14DC` / `PID_1506` | **No**<br>*(Data-only FW)* | Supported | Supported | *Data-Only Modems (Non-Voice)* |
-| **ZTE MF823 / MF831** | Qualcomm MDM9215 | `VID_19D2&PID_1405` | *Untested* | Planned | Planned | *In Development* |
+| Modem | Texts and USSD codes | Calls with sound through the PC | Status |
+| :--- | :--- | :--- | :--- |
+| **Huawei K4201** (Vodafone K4201) | Yes | Yes | **Tested on real hardware** |
+| Other Huawei voice-capable sticks (E173, E303, E1750...) | Expected | Expected if the firmware allows voice | Untested |
+| Quectel (EC20/EC25...), SIMCom (SIM7600...) | Expected | Commands included | Untested |
+| ZTE, Sierra Wireless, Telit, Fibocom, Qualcomm-based | Expected if Windows shows its COM ports | No | Untested |
+| Data-only and HiLink/router sticks (many E3372, MF823) | HiLink: no | No | Not supported for calls |
+| Modems built into laptops | No | No | Not supported |
+
+**Dialtone does not work with every modem.** It needs one that shows serial (COM) ports in Windows. Calls also need firmware with voice enabled.
 
 > For comprehensive chipset details and mode-switching commands, see [docs/SUPPORTED_MODEMS.md](docs/SUPPORTED_MODEMS.md).
 
@@ -160,9 +162,9 @@ To maintain strict scientific and technical accuracy, this repository documents 
 - **USB Cellular Modem:** Huawei K4201 (Vodafone K4201-I HSPA+ USB Dongle).
 - **SIM Card:** Telecel Ghana (Vodafone Ghana) 3G/HSPA+ active SIM.
 - **Hardware IDs:**
-  - Storage Mode: `USB\VID_12D1&PID_1F01`
-  - Mobile Broadband Mode: `USB\VID_12D1&PID_14DB`
-  - Voice & Serial Composite Mode: `USB\VID_12D1&PID_14FB`
+  - Storage Mode: `USB\VID_12D1&PID_1F17` or `PID_1F01`
+  - Mobile Broadband Mode: `USB\VID_12D1&PID_1F17` or `PID_14DB`
+  - Voice & Serial Mode: `USB\VID_12D1&PID_14FB` or `PID_1001`
 - **Active Endpoints:**
   - AT Command Port: `COM7` (`USB\VID_12D1&PID_14FB&MI_00`, `usbser.sys`)
   - Voice Audio Port: `COM6` (`USB\VID_12D1&PID_14FB&MI_01`, `usbser.sys`)
@@ -195,11 +197,10 @@ To maintain strict scientific and technical accuracy, this repository documents 
 [AT-TX] AT^DDSETEX=2\r\n
 [AT-RX] OK\r\n
 ```
-*Result: Modem audio routing successfully directed to secondary CDC interface at 16-bit 8000Hz mono PCM.*
+*Result: Modem audio routing successfully directed to secondary CDC interface at 16-bit 8000Hz mono PCM. (Recorded with v1.0.0. Since v1.1.0 Dialtone no longer sends the `AT^SETPORT` line.)*
 
 ### 3. Verification Status Checklist
 - [x] USB Composite Device enumeration with `usbser.sys`.
-- [x] NVRAM persistent mode programming (`AT^SETPORT`).
 - [x] Carrier network registration on Telecel Ghana.
 - [x] Live interactive USSD execution.
 - [x] Live SMS transmission and reception.
@@ -214,6 +215,7 @@ To maintain strict scientific and technical accuracy, this repository documents 
 - **Operating System:** Windows 10 (64-bit) or Windows 11 (64-bit).
 - **USB Port:** Standard USB 2.0 or USB 3.0 Type-A port (or Type-C with an adapter).
 - **Driver:** Microsoft built-in `usbser.sys` (included with Windows 10/11).
+- **New PC with a Huawei K4201:** one admin command, once. See [tools/windows/README.md](tools/windows/README.md).
 - **Audio:** Working sound card with speaker and microphone enabled.
 
 ---
@@ -251,7 +253,7 @@ To maintain strict scientific and technical accuracy, this repository documents 
 2. **Plug into PC:** Insert the dongle into your USB port.
 3. **Check Device Manager:**
    - Under **Ports (COM & LPT)**, verify two serial ports appear (e.g., `COM7` and `COM6`).
-   - If the modem appears under **Network Adapters** as `Mobile Broadband` or under **DVD/CD-ROM Drives**, refer to [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) to complete the 1-click mode switch.
+   - If the modem appears under **Network Adapters** as `Mobile Broadband` or under **DVD/CD-ROM Drives**, refer to [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) to switch it to voice mode.
 4. **Launch Dialtone:** Dialtone will detect the serial ports, query your network carrier, and show a green status badge on your top navigation bar.
 
 ---

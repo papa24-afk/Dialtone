@@ -101,7 +101,7 @@ Links & Resources:
 - **On-Screen Text Callout:** *Automated Mode Switching: Storage (CDFS) → Composite Serial Mode (`PID 14FB`).*
 - **Spoken Script:**
   > *"When you insert a cellular dongle into Windows, it typically powers up in mass storage or virtual CD-ROM mode. Dialtone includes an automated SCSI pass-through switcher that detects the storage drive and sends the vendor eject sequence, switching the modem into composite serial mode.*  
-  > *Furthermore, Dialtone can permanently program the modem's onboard NVRAM using `AT^SETPORT="A1,A2;1,2,3"`. Once programmed, the dongle powers up directly into Voice and Serial mode on any PC you plug it into."*
+  > *Furthermore, Dialtone switches a supported Huawei stick into voice mode by itself. On a new PC this needs a one-time setup command."*
 
 ---
 

@@ -22,7 +22,9 @@ The top status bar remains stuck on amber `Searching for Modem...` and no carrie
 ### Causes & Fixes:
 1. **Modem is in Mass Storage / CD-ROM mode:**
    - On first insertion, many modems present a virtual CD-ROM drive containing legacy carrier software.
-   - **Fix:** Open File Explorer (`This PC`). If you see a CD drive like `Vodafone Mobile Broadband`, right-click it and select **Eject**. Dialtone's built-in CDFS switcher will detect the eject event and switch the modem into serial mode.
+   - **Fix:** Keep Dialtone open and wait about 20 seconds. It switches Huawei sticks by itself. Do not eject the drive, because Dialtone needs it to send the switch command.
+   - If the modem disappears from Windows after switching, unplug it, wait 5 seconds and plug it back in.
+   - If the drive shows an error in Device Manager (code 38), restart the PC.
 2. **Backend engine is not active:**
    - Verify the backend server is listening on port 8765:
      ```powershell
@@ -40,19 +42,21 @@ The top status bar remains stuck on amber `Searching for Modem...` and no carrie
 ## 2. Modem Stuck in "Mobile Broadband" / Data Mode
 
 ### Symptoms:
-Dialtone reports: `Huawei K4201 in Broadband Data Mode. Reconnect for Voice`. The Windows network flyout shows `Cellular (Voda GH / Telecel) Getting ready...`.
+Dialtone shows **Internet only**. The Windows network flyout shows `Cellular (Voda GH / Telecel) Getting ready...`.
 
 ### Cause:
 Windows 10/11 includes a native Mobile Broadband Class Driver (`wmbclass.sys` / MBIM) that automatically binds to composite cellular dongles on initial connection, locking the baseband to IP data and suppressing the virtual serial COM ports needed for telephony.
 
 ### Solution:
-1. In Windows Settings or the Quick Settings network panel, **turn off the Cellular toggle**.
-2. Open **Device Manager** (`Win + X` -> `Device Manager`).
-3. Locate the modem under **Network Adapters** or **Universal Serial Bus controllers**.
-4. Right-click the device -> **Update driver** -> **Browse my computer for drivers** -> **Let me pick from a list of available drivers on my computer**.
-5. Select **USB Mass Storage Device** or **USB Composite Device** and click Next.
-6. Unplug the USB dongle, wait 3 seconds, and plug it back in.
-7. Windows will re-enumerate the device as a standard USB Composite Device, loading `usbser.sys` for `COM7` (AT commands) and `COM6` (Audio).
+On a new PC, a Huawei K4201 needs one admin command, once. Open **Terminal (Admin)** and run:
+
+```powershell
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\usbflags\12D11F170102" /v osvc /t REG_BINARY /d 0000 /f
+```
+
+Then, with Dialtone open, unplug the modem, wait 5 seconds and plug it back in.
+
+Other Huawei models use a different ID in that command. See [tools/windows/README.md](../tools/windows/README.md), which also covers switching back to internet mode when Dialtone closes.
 
 ---
 

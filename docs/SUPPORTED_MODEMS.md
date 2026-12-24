@@ -8,13 +8,23 @@ This document maintains the hardware compatibility list, chipset specifications,
 
 ## 1. Hardware Compatibility Status
 
-| Manufacturer | Model | Commercial Brand | Hardware IDs (Vendor / Product) | SMS Support | USSD Support | Voice Call Support | Verification Status |
-| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Huawei** | **K4201** | Vodafone K4201-I | `VID_12D1&PID_14FB` (Serial Mode)<br>`VID_12D1&PID_14DB` (Broadband Mode)<br>`VID_12D1&PID_1F01` (CDFS Mode) | Verified | Verified | Verified (PCM COM6) | **Physically Verified & Tested** |
-| **Huawei** | E303 / E3531 | Hilink / Stick | `VID_12D1&PID_14DC` / `PID_1001` | Architecture Ready | Architecture Ready | Firmware Dependent | Community Testing Needed |
-| **Huawei** | E3372 | 4G LTE USB Stick | `VID_12D1&PID_14DC` / `PID_1506` | Architecture Ready | Architecture Ready | Data-Only (Non-Voice FW) | Community Testing Needed |
-| **ZTE** | MF823 / MF831 | 4G USB Modem | `VID_19D2&PID_1405` / `PID_1403` | In Development | In Development | Untested | Community Testing Needed |
-| **Sierra Wireless** | AirCard 313U | 3G/4G USB Modem | `VID_1199&PID_68AA` | In Development | In Development | Model Dependent | Community Testing Needed |
+| Modem | USB vendor ID | Texts and USSD | Calls with sound through the PC | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Huawei K4201** (Vodafone K4201) | `12D1` | Yes | Yes | **Tested on real hardware** |
+| Other Huawei sticks | `12D1` | Expected | Expected if the firmware allows voice | Untested |
+| Quectel (UC20, EC20, EC25) | `2C7C` | Expected | Commands included (`AT+QPCMV`) | Untested |
+| SIMCom (SIM7500, SIM7600) | `1E0E` | Expected | Commands included (`AT+CPCMREG`) | Untested |
+| ZTE | `19D2` | Expected once COM ports show | No | Untested |
+| Sierra Wireless | `1199` | Expected once COM ports show | No | Untested |
+| Telit | `1BC7` | Expected once COM ports show | No | Untested |
+| Fibocom | `2CB7` | Expected once COM ports show | No | Untested |
+| Qualcomm-based | `05C6` | Expected once COM ports show | No | Untested |
+| HiLink / router-mode sticks | any | No | No | Not supported |
+| Modems built into laptops | any | No | No | Not supported |
+
+"Expected" means Dialtone uses standard commands (3GPP TS 27.005 / 27.007) that these modems should accept, but nobody has confirmed it yet. Automatic mode switching works only for Huawei sticks. Other brands must already show COM ports in Device Manager.
+
+If you test a modem, please report it with the [modem verification template](../.github/ISSUE_TEMPLATE/modem_verification.md).
 
 ---
 
@@ -39,9 +49,10 @@ The **Huawei K4201** is the primary reference modem developed and tested with Di
 
 | Mode | USB VID & PID | Driver Assigned | Description |
 | :--- | :--- | :--- | :--- |
-| **CD-ROM / Storage** | `VID_12D1&PID_1F01` | `usbstor.sys` (Mass Storage) | Initial mode on power-up presenting virtual CD containing Vodafone driver installer. |
-| **Mobile Broadband** | `VID_12D1&PID_14DB` | `wmbclass.sys` (MBIM) | Windows 10/11 default data broadband mode. Voice and AT ports are not exposed. |
+| **CD-ROM / Storage** | `VID_12D1&PID_1F17` or `PID_1F01` | `usbstor.sys` (Mass Storage) | Initial mode on power-up presenting virtual CD containing Vodafone driver installer. |
+| **Mobile Broadband** | `VID_12D1&PID_1F17` or `PID_14DB` | `wmbclass.sys` (MBIM) | Windows 10/11 default data broadband mode. Voice and AT ports are not exposed. |
 | **Composite Voice & Serial** | `VID_12D1&PID_14FB` | `usbser.sys` (USB Serial) | Target Dialtone mode. Exposes AT command interface (`MI_00`) and PCM voice streaming interface (`MI_01`). |
+| **Vendor Voice & Serial** | `VID_12D1&PID_1001` | Needs a driver | Same two interfaces, used on PCs that already have a driver for them. |
 
 ---
 
@@ -78,24 +89,19 @@ To identify your modem's current state on Windows:
 
 ---
 
-## 5. Mode Switching & NVRAM Persistence
+## 5. Mode Switching (Huawei)
 
-Dialtone incorporates an automated mode switcher that dispatches SCSI commands to move modems out of storage mode into composite serial mode:
+When a Huawei stick shows its CD drive, Dialtone waits 3 seconds (so Windows can finish reading the drive) and sends one SCSI command:
 
-```text
-SCSI Eject / Mode-Switch Sequences:
-1. 11 06 20 00 00 01 00 00 00 00 00 00 00 00 00 00
-2. 11 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-3. 1b 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00
-```
+| Command | Stick comes back as | Used first when |
+| :--- | :--- | :--- |
+| `11 06 00 00 ...` | `PID_14FB`, standard ports, built-in Windows driver | The PC has no driver for `PID_1001` (most PCs) |
+| `11 06 30 00 00 00 00 01 ...` | `PID_1001`, vendor ports, needs a driver | The PC already has that driver |
 
-### Permanent NVRAM Configuration (Huawei)
-To lock a Huawei modem permanently into Serial + Voice mode across all PCs without requiring mode switching on each boot, Dialtone programs the modem's onboard flash memory:
-```text
-AT^SETPORT="A1,A2;1,2,3"
-```
-- `A1`: Virtual CD-ROM
-- `A2`: MicroSD Reader
-- `1`: 3G Modem Interface
-- `2`: 3G PC UI / Voice Interface
-- `3`: Diagnostic Interface
+If the CD drive is still there 12 seconds later, Dialtone tries the other command. `11 06 00` has made a K4201 drop off USB when it was sent as soon as the drive appeared. If that happens, unplug the stick and plug it back in.
+
+Do not eject the CD drive yourself. Dialtone needs it to send the command.
+
+If Windows starts the stick straight in Mobile Broadband mode, there is no CD drive to switch. See [tools/windows/README.md](../tools/windows/README.md) for the one-time fix.
+
+Dialtone no longer writes its own port layout to the modem (`AT^SETPORT`), as version 1.0.0 did. It only removes the `FF` setting if it finds one, because that setting hides the CD drive.
