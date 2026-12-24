@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **SMS import no longer deletes texts from the SIM.** Read texts are cleared only when the SIM is nearly full. Long texts that arrive in parts are joined into one message, and the real received time is kept.
+- **Clear call time:** the call screen shows a large running clock (00:17, 12:05) under the number. It starts when the call is answered, so ringing time isn't counted.
 - **Reliable switching:** Dialtone waits 3 s after the stick's drive appears before switching (switching while Windows was still reading it could make the stick drop off USB until replugged), and uses the proven 11 06 30 command on PCs that have a driver for its 1001-mode ports.
 - **Works on other PCs without a driver:** Huawei sticks are now switched with 11 06 00, which brings the K4201 up as 12D1:14FB with standard serial ports that Windows' built-in driver takes. The previous command led to a mode that needed a driver bound by hand, so Dialtone found no ports on another PC. A new PC still needs one admin command to start the stick voice-ready (see `tools/windows/README.md`).
 - **No replug needed (optional setup):** when the one-time `\Dialtone\Restart modem` task is set up (see `tools/windows/README.md`), Dialtone restarts a Huawei stick it finds in internet mode, so it comes back in voice mode by itself. The app shows "Switching to voice mode..." meanwhile.

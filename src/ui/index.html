@@ -434,6 +434,25 @@
       return trimmed.slice(0, 2).toUpperCase();
     }
 
+    // Running call clock: 00:17, 12:05, 1:02:03.
+    function formatCallClock(sec) {
+      const h = Math.floor(sec / 3600);
+      const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+      const ss = String(sec % 60).padStart(2, "0");
+      return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+    }
+
+    // "talking" once answered (also on hold), "calling" while it rings, null with no call.
+    function callPhase(state) {
+      if (state === "CONNECTED" || state === "HELD") return "talking";
+      if (state === "DIALING" || state === "RINGING") return "calling";
+      return null;
+    }
+
+    function callStateLabel(state) {
+      return ({ CONNECTED: "Active Call", HELD: "On hold", DIALING: "Calling…", RINGING: "Ringing…" })[state] || state;
+    }
+
     function formatDuration(sec) {
       if (!sec) return "0s";
       const h = Math.floor(sec / 3600);
@@ -493,6 +512,18 @@
 
       // Audio & Call Controls
       const [callDurationSec, setCallDurationSec] = useState(0);
+      const callClock = useRef({ phase: null, startedAt: 0 });
+      // Matches the call clock to the backend's time (e.g. after a reload mid-call). Its times
+      // are whole seconds, so small differences are ignored; otherwise the clock would stutter.
+      const syncCallClock = (state, sec) => {
+        const phase = callPhase(state);
+        if (!phase || typeof sec !== "number") return;
+        const startedAt = Date.now() - sec * 1000;
+        const c = callClock.current;
+        if (c.phase !== phase || Math.abs(c.startedAt - startedAt) > 2000) {
+          callClock.current = { phase, startedAt };
+        }
+      };
       const [isMuted, setIsMuted] = useState(false);
       const [speakerEnabled, setSpeakerEnabled] = useState(true);
       const [inCallDtmfOpen, setInCallDtmfOpen] = useState(false);
@@ -555,6 +586,7 @@
         
         const applyStatusUpdate = (raw) => {
           const s = raw.data || raw;
+          syncCallClock(s.call_state, s.call_duration);
           setStatus(prev => ({ ...prev, ...s }));
           if (s.is_muted !== undefined) setIsMuted(s.is_muted);
           if (s.speaker_enabled !== undefined) setSpeakerEnabled(s.speaker_enabled);
@@ -649,18 +681,23 @@
         };
       }, [selectedConvNumber]);
 
-      // Call Duration Timer (ticks during dialing, ringing, and active calls)
+      // Call clock: starts again from 00:00 when the call is answered, so ringing time isn't
+      // counted. Worked out from the start time, so a slow or background window can't skew it.
+      const phaseNow = callPhase(status.call_state);
       useEffect(() => {
-        let interval = null;
-        if (status.call_state === "CONNECTED" || status.call_state === "DIALING" || status.call_state === "RINGING") {
-          interval = setInterval(() => {
-            setCallDurationSec(prev => prev + 1);
-          }, 1000);
-        } else if (status.call_state === "IDLE") {
+        if (!phaseNow) {
+          callClock.current = { phase: null, startedAt: 0 };
           setCallDurationSec(0);
+          return;
         }
+        if (callClock.current.phase !== phaseNow) {
+          callClock.current = { phase: phaseNow, startedAt: Date.now() };
+        }
+        const tick = () => setCallDurationSec(Math.max(0, Math.floor((Date.now() - callClock.current.startedAt) / 1000)));
+        tick();
+        const interval = setInterval(tick, 250);
         return () => clearInterval(interval);
-      }, [status.call_state]);
+      }, [phaseNow]);
 
       // Diagnostics Polling
       useEffect(() => {
@@ -698,13 +735,10 @@
           const r = await fetch(`${API_BASE}/api/status`);
           const data = await r.json();
           setBackendOnline(true);
+          syncCallClock(data.call_state, data.call_duration);
           setStatus(prev => ({ ...prev, ...data }));
           setIsMuted(data.is_muted ?? false);
           setSpeakerEnabled(data.speaker_enabled ?? true);
-          // Keep the on-screen call timer in step with the backend (e.g. after a reload mid-call).
-          if (typeof data.call_duration === "number" && data.call_state && data.call_state !== "IDLE") {
-            setCallDurationSec(data.call_duration);
-          }
         } catch (e) {
           setBackendOnline(false);
         }
@@ -1278,11 +1312,11 @@
                         {status.contact_name ? status.contact_name : formatPhoneNumber(status.active_number)}
                       </span>
                       <span className="px-2 py-0.5 rounded text-[9px] font-semibold tracking-wider uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                        {status.call_state}
+                        {callStateLabel(status.call_state)}
                       </span>
                     </div>
                     <div className="text-xs text-slate-400 font-mono">
-                      <span className="text-emerald-400 font-bold">{formatDuration(callDurationSec)}</span>
+                      {phaseNow === "talking" && <span className="text-emerald-400 font-bold text-sm tabular-nums">{formatCallClock(callDurationSec)}</span>}
                     </div>
                   </div>
 
@@ -2181,19 +2215,17 @@
                   </div>
 
                   {/* Right Column: Active Call Screen OR Dialer Keypad */}
-                  <div className="flex-1 flex flex-col bg-surface-base items-center justify-center p-6 overflow-y-auto">
+                  <div className="flex-1 flex flex-col bg-surface-base items-center p-6 overflow-y-auto" style={{ justifyContent: "safe center" }}>
                     {isCallActive ? (
                       /* ACTIVE CALL VIEW */
                       <div className="w-full max-w-md flex flex-col items-center text-center p-6 bg-surface-panel/40 border border-surface-border rounded-3xl shadow-2xl animate-fadeIn">
                         
-                        {/* Call Timer Header Badge */}
-                        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-card border border-surface-border text-xs text-slate-300 mb-6 shadow-md">
+                        {/* Call State Badge */}
+                        <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface-card border border-surface-border text-xs text-slate-300 mb-5 shadow-md">
                           <span className={`w-2 h-2 rounded-full ${status.call_state === "CONNECTED" ? "bg-emerald-400 animate-pulse" : "bg-amber-400 animate-ping"}`}></span>
                           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                            {status.call_state === "CONNECTED" ? "Active Call" : status.call_state}
+                            {callStateLabel(status.call_state)}
                           </span>
-                          <span className="text-slate-500">•</span>
-                          <span className="font-mono font-bold text-emerald-400">{formatDuration(callDurationSec)}</span>
                         </div>
 
                         {/* Large Avatar */}
@@ -2208,13 +2240,20 @@
                         <h2 className="text-2xl font-bold text-slate-100 mb-1">
                           {status.contact_name ? status.contact_name : formatPhoneNumber(status.active_number)}
                         </h2>
-                        <p className="text-sm text-slate-400 font-mono mb-6">
+                        <p className="text-sm text-slate-400 font-mono mb-3">
                           {status.contact_name ? `${formatPhoneNumber(status.active_number)} • ` : ""}
                           {status.carrier}
                         </p>
 
+                        {/* Call Time */}
+                        {phaseNow === "talking" && (
+                          <div role="timer" aria-label="Call time" className={`text-4xl font-semibold tabular-nums mb-3 ${status.call_state === "HELD" ? "text-amber-300" : "text-emerald-400"}`}>
+                            {formatCallClock(callDurationSec)}
+                          </div>
+                        )}
+
                         {/* Audio Wave Visualizer Animation */}
-                        <div className="flex items-center gap-1.5 h-8 mb-8">
+                        <div className="flex items-center gap-1.5 h-8 mb-5">
                           <span className="w-1.5 bg-emerald-400 rounded-full wave-bar" style={{ animationDelay: '0.1s' }}></span>
                           <span className="w-1.5 bg-emerald-400 rounded-full wave-bar" style={{ animationDelay: '0.3s' }}></span>
                           <span className="w-1.5 bg-emerald-400 rounded-full wave-bar" style={{ animationDelay: '0.5s' }}></span>
