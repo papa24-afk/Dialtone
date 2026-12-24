@@ -243,7 +243,7 @@ To maintain strict scientific and technical accuracy, this repository documents 
    ```bash
    npm run build
    ```
-   This produces a portable `dialtone.exe` and an installer. Use `npm run dev` to run it in development mode.
+   This produces an installer and a portable `dialtone.exe`. When built with the MinGW (GNU) toolchain, the portable copy needs `WebView2Loader.dll` from the same output folder next to it. Use `npm run dev` to run it in development mode.
 
 ---
 

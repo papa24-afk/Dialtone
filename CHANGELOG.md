@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.0] - 2026-12-21
 
 ### Changed
-- **Desktop shell rewritten in Rust (Tauri 2)**, replacing Electron. The release is one portable `dialtone.exe` (about 14 MB) with the Python backend embedded, plus a per-user NSIS installer. Only one instance runs at a time.
+- **Desktop shell rewritten in Rust (Tauri 2)**, replacing Electron. The release is a per-user NSIS installer, plus a portable zip: `dialtone.exe` (about 14 MB, with the Python backend embedded) and `WebView2Loader.dll`, which must stay in the same folder. Only one instance runs at a time.
 - The backend is stopped when the window closes, and it exits by itself if the shell is killed.
 - User data moved to `%APPDATA%\Dialtone` (an existing `switchboard.db` next to the source is copied over once). Logs go to `%APPDATA%\Dialtone\logs\backend.log`.
 - **UI restyle**: neutral dark palette with one accent colour, no gradients, glows or blur, a 12px minimum text size, and a cleaner, responsive Home layout.
@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **SMS import no longer deletes texts from the SIM.** Read texts are cleared only when the SIM is nearly full. Long texts that arrive in parts are joined into one message, and the real received time is kept.
 - **Clear call time:** the call screen shows a large running clock (00:17, 12:05) under the number. It starts when the call is answered, so ringing time isn't counted.
+- **Works like a phone app:** incoming calls ring out loud (with a Silence button) and bring a minimized window up; a summary after each call shows the call time with Call again, Message and Save contact; Recents has search, a Missed filter, delete and clear; type a number and press Enter to call, with matching contacts shown as you type; the call button brings back the last number; hold 0 for +.
+- **Call fixes:** incoming calls were saved as "Unknown Caller" even when the number was known; mute carried over to the next call; unplugging the modem during a call left the call open.
 - **Reliable switching:** Dialtone waits 3 s after the stick's drive appears before switching (switching while Windows was still reading it could make the stick drop off USB until replugged), and uses the proven 11 06 30 command on PCs that have a driver for its 1001-mode ports.
 - **Works on other PCs without a driver:** Huawei sticks are now switched with 11 06 00, which brings the K4201 up as 12D1:14FB with standard serial ports that Windows' built-in driver takes. The previous command led to a mode that needed a driver bound by hand, so Dialtone found no ports on another PC. A new PC still needs one admin command to start the stick voice-ready (see `tools/windows/README.md`).
 - **No replug needed (optional setup):** when the one-time `\Dialtone\Restart modem` task is set up (see `tools/windows/README.md`), Dialtone restarts a Huawei stick it finds in internet mode, so it comes back in voice mode by itself. The app shows "Switching to voice mode..." meanwhile.

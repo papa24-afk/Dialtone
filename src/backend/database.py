@@ -282,7 +282,9 @@ class DatabaseManager:
             cursor.execute("""
             INSERT INTO call_history (call_id, phone_number, contact_name, direction, status, started_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(call_id) DO NOTHING
+            ON CONFLICT(call_id) DO UPDATE SET
+                phone_number = excluded.phone_number, contact_name = excluded.contact_name
+            WHERE call_history.phone_number = 'Unknown Caller'
             """, (call_id, phone_number, contact_name, direction, "dialing" if direction == "outgoing" else "incoming", now_str))
             conn.commit()
             conn.close()
@@ -332,7 +334,7 @@ class DatabaseManager:
                 query += " AND (phone_number LIKE ? OR contact_name LIKE ?)"
                 params.extend([term, term])
 
-            query += " ORDER BY started_at DESC LIMIT ?"
+            query += " ORDER BY started_at DESC, id DESC LIMIT ?"
             params.append(limit)
 
             cursor.execute(query, params)

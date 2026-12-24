@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{Manager, RunEvent};
+use tauri::{Manager, RunEvent, UserAttentionType};
 
 /// The PyInstaller-built backend, embedded so Dialtone ships as one portable .exe.
 static BACKEND_EXE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries/modem_bridge.exe"));
@@ -139,6 +139,22 @@ fn stop_backend(app: &tauri::AppHandle) {
     }
 }
 
+/// Called by the UI when an incoming call starts and stops ringing. Shows the window above
+/// the others and flashes the taskbar button, so a call isn't missed while Dialtone is
+/// minimized or covered.
+#[tauri::command]
+fn incoming_call_alert(window: tauri::WebviewWindow, ringing: bool) {
+    if ringing {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+        let _ = window.request_user_attention(Some(UserAttentionType::Critical));
+    } else {
+        let _ = window.set_always_on_top(false);
+        let _ = window.request_user_attention(None);
+    }
+}
+
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -150,6 +166,7 @@ fn main() {
             }
         }))
         .manage(BackendProcess(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![incoming_call_alert])
         .setup(|app| {
             let handle = app.handle().clone();
             // Start the backend off the UI thread; the UI retries until it answers.

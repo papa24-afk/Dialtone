@@ -575,7 +575,12 @@ class ModemVoiceBridge:
         self.active_contact_name = None
         self.call_connected_time = None
         self.call_start_time = None
-        
+        self.last_ring_at = 0         # last RING/+CLIP from the modem while a call comes in
+        self.ring_silenced = False    # the user silenced the ringtone for this call
+        self._ring_thread = None
+        self._user_hangup = None      # "declined"/"cancelled" while the user's hang-up is sent
+        self._finish_lock = threading.Lock()
+
         # Audio Router
         self.audio_router = audio_router
         self.is_muted = False
@@ -729,7 +734,8 @@ class ModemVoiceBridge:
         self.signal_dbm = 0
         self.signal_percent = 0
         self.network_type = "Offline"
-        self.call_state = "IDLE"
+        if self.call_state != "IDLE":
+            self._finish_call()  # unplugged mid-call: close the call record and the call screen
 
     def start_hardware_watchdog(self):
         t_watchdog = threading.Thread(target=self._hardware_watchdog_loop, name="Modem-Watchdog", daemon=True)
@@ -1099,7 +1105,8 @@ class ModemVoiceBridge:
 
         # 1. Incoming Call Detection (RING, +CRING, +CLIP)
         if line.startswith("RING") or line.startswith("+CRING: VOICE"):
-            if self.call_state != "INCOMING":
+            self.last_ring_at = time.time()
+            if self.call_state == "IDLE":
                 self.call_state = "INCOMING"
                 if not self.current_call_id:
                     self.current_call_id = str(uuid.uuid4())
@@ -1115,9 +1122,11 @@ class ModemVoiceBridge:
                     "carrier": self.carrier_name,
                     "timestamp": time.strftime("%H:%M:%S")
                 })
+                self._start_ringing()
         elif line.startswith("+CLIP:"):
+            self.last_ring_at = time.time()
             match = re.search(r'\+CLIP:\s*"([^"]+)"', line)
-            if match:
+            if match and self.call_state in ("IDLE", "INCOMING"):
                 self.caller_id = match.group(1)
                 self.active_number = self.caller_id
                 self.call_state = "INCOMING"
@@ -1134,6 +1143,7 @@ class ModemVoiceBridge:
                     "carrier": self.carrier_name,
                     "timestamp": time.strftime("%H:%M:%S")
                 })
+                self._start_ringing()
 
         # 2. Outgoing Call Progression (^ORIG, ^CONF, ^CONN, ^CEND)
         elif line.startswith("^ORIG:"):
@@ -1185,30 +1195,7 @@ class ModemVoiceBridge:
 
         elif line.startswith("^CEND:") or line.startswith("NO CARRIER") or line.startswith("BUSY"):
             print("[*] CALL TERMINATED / DISCONNECTED.")
-            duration = 0
-            if self.call_connected_time:
-                duration = int(time.time() - self.call_connected_time)
-            
-            if self.call_state == "INCOMING" and duration == 0:
-                final_status = "missed"
-            elif line.startswith("BUSY"):
-                final_status = "busy"
-            elif duration > 0:
-                final_status = "completed"
-            else:
-                final_status = "failed"
-
-            if self.current_call_id:
-                db.finish_call_record(self.current_call_id, final_status, duration)
-
-            self.stop_voice_audio()
-            self.call_state = "IDLE"
-            self.active_number = ""
-            self.caller_id = ""
-            self.active_contact_name = None
-            self.call_connected_time = None
-            self.current_call_id = None
-            self.broadcast_event("call_state", {"state": "IDLE"})
+            self._finish_call("busy" if line.startswith("BUSY") and self.call_state != "INCOMING" else None)
 
         # 3. New SMS Indication (+CMTI: "SM", <index> or +CMTI: "ME", <index>)
         elif line.startswith("+CMTI:"):
@@ -1344,11 +1331,96 @@ class ModemVoiceBridge:
     # -------------------------------------------------------------
     # CALL ACTIONS
     # -------------------------------------------------------------
+    def _finish_call(self, final_status=None):
+        """Closes the call record, resets the call state and tells the UI the call is over."""
+        with self._finish_lock:  # the modem's report and the user's hang-up can arrive together
+            if self.call_state == "IDLE":
+                return
+            # Only time spent actually talking counts; ringing time does not.
+            duration = int(time.time() - self.call_connected_time) if self.call_connected_time else 0
+            if self.call_connected_time:
+                final_status = "completed"
+            else:
+                final_status = (self._user_hangup or final_status
+                                or ("missed" if self.call_state == "INCOMING" else "failed"))
+            call_id = self.current_call_id
+            self.call_state = "IDLE"  # also stops the ringtone
+            self.active_number = ""
+            self.caller_id = ""
+            self.active_contact_name = None
+            self.call_connected_time = None
+            self.call_start_time = None
+            self.current_call_id = None
+            self._user_hangup = None
+        if call_id:
+            db.finish_call_record(call_id, final_status, duration)
+        self.broadcast_event("call_state", {"state": "IDLE"})
+        self.stop_voice_audio()
+        self.audio_router.set_mute(False)  # never start the next call muted
+
+    def _start_ringing(self):
+        if self._ring_thread and self._ring_thread.is_alive():
+            return
+        self.ring_silenced = False
+        self._ring_thread = threading.Thread(target=self._ring_loop, args=(self.current_call_id,), name="Ringtone", daemon=True)
+        self._ring_thread.start()
+
+    def _ring_loop(self, call_id):
+        """
+        Plays the ringtone on the default speaker until the call is answered, declined,
+        silenced or given up. Also ends the call as missed when the modem stops reporting
+        rings without saying the caller hung up (rings normally repeat every 5 seconds).
+        """
+        def ringing():
+            return self.call_state == "INCOMING" and self.current_call_id == call_id
+
+        h_out = wintypes.HANDLE()
+        wfx = WAVEFORMATEX(WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0)
+        opened = False
+        try:
+            pcm = make_ringtone(16000)
+            buf = ctypes.create_string_buffer(pcm, len(pcm))
+            hdr = WAVEHDR(ctypes.cast(buf, ctypes.c_char_p), len(pcm), 0, 0, 0, 0, None, 0)
+            opened = winmm.waveOutOpen(ctypes.byref(h_out), -1, ctypes.byref(wfx), 0, 0, 0) == 0
+            if opened:
+                winmm.waveOutPrepareHeader(h_out, ctypes.byref(hdr), ctypes.sizeof(WAVEHDR))
+            else:
+                print("[-] Ringtone: no speaker available.")
+            next_burst = 0
+            while ringing():
+                now = time.time()
+                if now - self.last_ring_at > 15:
+                    print("[*] Ringing stopped without a hang-up report. Marking the call as missed.")
+                    self._finish_call("missed")
+                    break
+                if opened and self.ring_silenced:
+                    winmm.waveOutReset(h_out)
+                elif opened and now >= next_burst:
+                    winmm.waveOutReset(h_out)
+                    winmm.waveOutWrite(h_out, ctypes.byref(hdr), ctypes.sizeof(WAVEHDR))
+                    next_burst = now + 3.0
+                time.sleep(0.05)
+        except Exception as e:
+            print(f"[-] Ringtone error: {e!r}")
+        finally:
+            if opened:
+                winmm.waveOutReset(h_out)
+                winmm.waveOutUnprepareHeader(h_out, ctypes.byref(hdr), ctypes.sizeof(WAVEHDR))
+                winmm.waveOutClose(h_out)
+
+    def silence_ringer(self):
+        self.ring_silenced = True
+        return {"status": "silenced"}
+
     def dial(self, number):
         if not self.modem_connected or not self.h_at:
             return {"status": "error", "error": "no modem in voice mode is plugged in"}
+        if self.call_state != "IDLE":
+            return {"status": "error", "error": "another call is still going on"}
 
-        clean_num = number.strip().replace(" ", "")
+        clean_num = re.sub(r"[\s\-().]", "", number)
+        if not re.fullmatch(r"\+?[0-9*#]+", clean_num):
+            return {"status": "error", "error": "that isn't a phone number"}
         self.active_number = clean_num
         self.current_call_id = str(uuid.uuid4())
         
@@ -1393,34 +1465,22 @@ class ModemVoiceBridge:
         return "Calling, but call sound couldn't start. Check your speaker and microphone in Windows Sound settings."
 
     def hangup(self):
+        if self.call_state == "IDLE":
+            self._user_hangup = None
+            self.broadcast_event("call_state", {"state": "IDLE"})  # clears a call screen left open
+        else:
+            self._user_hangup = "declined" if self.call_state == "INCOMING" else "cancelled"
+        self.ring_silenced = True
         self.send_at("ATH", wait_time=0.1)
         self.send_at("AT+CHUP", wait_time=0.1)
-        
-        # Only time spent actually talking counts; ringing time does not.
-        duration = int(time.time() - self.call_connected_time) if self.call_connected_time else 0
-
-        if self.current_call_id:
-            if self.call_connected_time:
-                status = "completed"
-            elif self.call_state == "INCOMING":
-                status = "declined"
-            else:
-                status = "cancelled"
-            db.finish_call_record(self.current_call_id, status, duration)
-
-        self.stop_voice_audio()
-        self.call_state = "IDLE"
-        self.active_number = ""
-        self.caller_id = ""
-        self.active_contact_name = None
-        self.call_connected_time = None
-        self.call_start_time = None
-        self.current_call_id = None
-        self.broadcast_event("call_state", {"state": "IDLE"})
+        self._finish_call()  # does nothing if the modem's own report already closed the call
         return {"status": "idle"}
 
     def answer(self):
+        if self.call_state != "INCOMING":
+            return {"status": "error", "error": "the caller already hung up"}
         print("[*] Answering incoming call...")
+        self.ring_silenced = True
         self.send_at("ATA", wait_time=0.3)
         self.call_state = "CONNECTED"
         self.call_connected_time = time.time()
@@ -1447,6 +1507,8 @@ class ModemVoiceBridge:
         return {"status": "connected"}
 
     def send_dtmf(self, digit):
+        if not re.fullmatch(r"[0-9*#A-D]", str(digit)):
+            return {"status": "error", "error": "not a keypad digit"}
         self.send_at(f"AT+VTS={digit}")
         return {"status": "dtmf_sent", "digit": digit}
 
@@ -1610,6 +1672,19 @@ class ModemVoiceBridge:
             "ussd_session_active": self.ussd_session_active,
             "latest_ussd": self.latest_ussd
         }
+
+def make_ringtone(rate):
+    """Two short soft trills (about 1.1 s) as 16-bit mono PCM."""
+    out = bytearray()
+    for start, length in ((0.0, 0.45), (0.6, 0.45)):
+        out.extend(bytes(2 * max(0, int(start * rate) - len(out) // 2)))
+        n = int(length * rate)
+        for i in range(n):
+            t = i / rate
+            freq = 784 if int(t * 20) % 2 == 0 else 988  # G5 / B5, alternating every 50 ms
+            fade = min(1.0, i / (0.01 * rate), (n - i) / (0.08 * rate))
+            out.extend(int(32767 * 0.3 * fade * math.sin(2 * math.pi * freq * t)).to_bytes(2, "little", signed=True))
+    return bytes(out)
 
 bridge = ModemVoiceBridge("COM7", "COM6")
 
@@ -1811,6 +1886,9 @@ class APIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/answer":
             res = bridge.answer()
             self._respond_json(res)
+
+        elif self.path == "/api/silence":
+            self._respond_json(bridge.silence_ringer())
 
         elif self.path == "/api/hold":
             res = bridge.hold_call()

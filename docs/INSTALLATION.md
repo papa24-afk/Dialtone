@@ -55,7 +55,7 @@ Dialtone's core backend utilizes the Python standard library and low-level Win32
 
 ## 3. Building Standalone Distribution
 
-The build produces one portable `dialtone.exe` (the Python backend is embedded inside it) and an NSIS installer.
+The build produces an NSIS installer and a portable `dialtone.exe` (the Python backend is embedded inside it).
 
 1. **Install the toolchains:**
    - Python 3.10+ with `pip install pyserial pyinstaller`.
@@ -71,7 +71,7 @@ The build produces one portable `dialtone.exe` (the Python backend is embedded i
    If the build fails with "os error 3" or path-length errors, your clone is in a deeply nested folder. Set `CARGO_TARGET_DIR` to a short path such as `C:\dt-target`.
 
 3. **Output** (under `src-tauri/target/release/`, or your `CARGO_TARGET_DIR`):
-   - `dialtone.exe`: portable, runs without installing anything.
+   - `dialtone.exe`: portable, runs without installing anything. When built with the MinGW (GNU) toolchain, keep `WebView2Loader.dll` from this folder next to it, or it will not start.
    - `bundle/nsis/Dialtone_<version>_x64-setup.exe`: per-user installer.
 
 ### Where Dialtone keeps its files

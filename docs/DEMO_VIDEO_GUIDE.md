@@ -155,7 +155,7 @@ Links & Resources:
 ---
 
 ### Scene 7: Zero-Setup Portability (8:50 – 10:00)
-- **Visual:** Show the `Dialtone-Portable.zip` on the Windows Desktop. Extract the folder. Open the folder and double-click `CellularPC.exe`. It launches instantly.
+- **Visual:** Show the `Dialtone-Portable.zip` on the Windows Desktop. Extract the folder. Open the folder and double-click `dialtone.exe`. It launches instantly.
 - **On-Screen Text Callout:** *Self-Contained: Zero Python installation, zero terminal commands, 100% offline.*
 - **Spoken Script:**
   > *"One of the biggest strengths of Dialtone is its portability. You don't need to install Python, configure virtual environments, or run terminal commands.*  
